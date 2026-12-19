@@ -4,9 +4,7 @@
 #   1. FastAPI backend    (http://127.0.0.1:8000)
 #   2. Streamlit dashboard (http://127.0.0.1:8501)
 #
-# The discovery/scoring pipeline is deliberately NOT started here — run it
-# separately with ./discover.sh so batch LLM work (slow on Ollama) never
-# competes with your interactive clicks (tailor resume, score one job, drafts).
+# Choose a worker mode in the dashboard. The default is idle.
 # Ctrl-C stops both processes.
 #
 set -euo pipefail
@@ -64,8 +62,7 @@ echo "────────────────────────�
 echo "  Backend   : http://127.0.0.1:${BACKEND_PORT}  (docs at /docs)"
 echo "  Dashboard : http://127.0.0.1:${DASHBOARD_PORT}"
 echo ""
-echo "  Fresh jobs?  ./discover.sh          (one discovery+scoring cycle)"
-echo "               ./discover.sh --loop   (keep running on the interval)"
+echo "  Choose Start worker in the dashboard for discovery."
 echo "  Ctrl-C to stop."
 echo "──────────────────────────────────────────────────────────"
 

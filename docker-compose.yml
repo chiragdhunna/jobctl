@@ -1,13 +1,4 @@
-# Optional: run the backend API + Streamlit dashboard together.
-#
-#   docker compose up --build
-#
-# The browser-automation and scheduler pieces are intentionally NOT containerised
-# — they drive a non-headless browser with your logged-in session and belong on
-# the host (use ./run.sh there, or `python -m scheduler.runner`). Within Docker
-# you get the API + dashboard for discovery, scoring, resume/answer generation
-# and review; keep the linkedin/indeed platform toggles off for container runs.
-
+# Local dashboard and API. Use the host launcher for browser and Gmail actions.
 services:
   backend:
     build: .

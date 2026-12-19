@@ -1,425 +1,282 @@
-# jobctl
+<div align="center">
 
-`jobctl` is a local-first job discovery, ranking, and application-assistance system. It aggregates openings from public ATS boards and job boards, scores them against your resume, generates tailored resumes and grounded application content, and gives you a review-first dashboard for everything that is worth acting on.
+<a id="top"></a>
 
-It is designed to run on your own machine. Job data, resume data, generated PDFs, and browser session state stay local.
+![jobctl · Local job search](docs/jobctl.svg)
 
+**A local workspace for finding jobs, building one-page CVs and tracking every application.**
+
+[Get started](#get-started) · [Run controls](#run-controls) · [Job sources](#job-sources) · [CV Studio](#cv-studio) · [AI providers](#ai-providers) · [Outreach](#outreach) · [Troubleshooting](#troubleshooting)
+
+**Python 3.11+**  ·  **FastAPI**  ·  **Streamlit**  ·  **SQLite**  ·  **Ollama optional**
+
+</div>
+
+> [!TIP]
+> **Start without API keys.** Discovery, résumé matching, one-page PDFs, cover letters, outreach templates and board profile drafts work without a language model. Public feeds require internet access.
+
+| Your goal | Where to go |
+| --- | --- |
+| See what is happening right now | **Home** shows the mode, stage, last result, counts and next run in UTC. |
+| Prioritize the best matches | **Recommended** filters by fit, posting age, source and title or company. Open **Why this score** for evidence. |
+| Tailor a CV to a pasted job description | **CV Studio** → **Build a CV**. Download a PDF and a cover letter. |
+| Understand an uncertain submission | **Applied** → **Resolve this attempt**. Check the portal before allowing another attempt. |
+| See which integrations ran | **Agent Activity** shows per-source results and the application trail. **Settings** shows provider availability and fallback. |
+| Reach a recruiter | **Outreach** prepares a connection note, LinkedIn message and email. **Board Profiles** prepares copy for selected sites. |
+
+## Get started
+
+Use Python 3.11 or newer. Run these commands from the repository root. If you already have a virtual environment named `venv`, use that name in place of `.venv`.
+
+### Windows · PowerShell
+
+```powershell
+py -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+.\.venv\Scripts\python.exe jobctl.py
 ```
-ATS APIs (Greenhouse / Lever / Ashby / Workday)
-    ─┐
-Public boards (Remotive / RemoteOK / Arbeitnow / The Muse / Jobicy / Adzuna)
-    ├──▶ jobs in SQLite ───▶ LLM fit scoring ───▶ Recommended jobs
-LinkedIn / Indeed discovery (logged-in browser session)
-    ─┘
 
-Recommended jobs ─▶ tailored resume PDF ─▶ applied tracking ─▶ outreach drafts ─▶ human review
-```
-
-## What changed recently
-
-The codebase is no longer just a scraper + scorer. It now includes an agentic layer that can:
-
-- research companies,
-- evaluate job fit with structured reasoning,
-- tailor resume content in agent passes,
-- draft outreach messages,
-- generate discovery suggestions,
-- and record reflection / strategy proposals for human review.
-
-The scheduler still handles the main discover-and-score pipeline. The new agent layer is a separate, reviewable workflow exposed through the API and dashboard.
-
-## Table of contents
-
-- [Features](#features)
-- [Architecture](#architecture)
-- [Tech stack](#tech-stack)
-- [Quick start](#quick-start)
-- [Configuration](#configuration)
-- [LLM setup: Gemini vs Ollama](#llm-setup-gemini-vs-ollama)
-- [Running the app](#running-the-app)
-- [Dashboard tour](#dashboard-tour)
-- [API surface](#api-surface)
-- [Agentic AI layer](#agentic-ai-layer)
-- [How the pipeline works](#how-the-pipeline-works)
-- [Data model](#data-model)
-- [Responsible use](#responsible-use)
-- [Troubleshooting](#troubleshooting)
-- [Project structure](#project-structure)
-
-## Features
-
-- **Multi-source discovery** — scrapes ATS boards and public boards, then optionally discovers LinkedIn and Indeed postings through your own persistent browser session.
-- **LLM scoring** — ranks jobs with a fit score, reasoning, matched skills, and gaps so you can focus on the strongest matches first.
-- **Review-first recommendations** — the dashboard shows the best-fit jobs at the top and keeps the actual application action in your hands.
-- **Tailored resumes** — generates a job-specific LaTeX resume and compiles it to PDF when a LaTeX engine is available.
-- **Base-resume fallback** — if tailoring or compilation fails, the system can still attach your base resume so you are not blocked.
-- **Grounded answers** — generates short, resume-backed responses for common application questions.
-- **Applied tracking** — lets you mark jobs as applied, undo that action, and keep an application history.
-- **Outreach drafting** — drafts LinkedIn and email outreach messages for jobs that deserve follow-up, but never sends anything automatically.
-- **Agent activity traceability** — records autonomous agent runs, steps, tool calls, and reviewable suggestions.
-- **Provider flexibility** — supports Gemini and local Ollama, with fallback logic in auto mode.
-- **Scheduled pipeline** — continuously discovers and scores jobs on a configurable interval.
-
-## Architecture
-
-The app is split into four layers:
-
-1. **Discovery** — ATS/public board scrapers and optional browser-based LinkedIn/Indeed discovery add jobs to SQLite.
-2. **Ranking** — the scorer adds fit scores, reasoning, matched skills, and gaps.
-3. **Action support** — the resume tailor, answer generator, and outreach drafter prepare materials for you.
-4. **Human review** — the dashboard and agent review queues keep the final decisions with you.
-
-The backend exposes a FastAPI app, the dashboard is a multi-page Streamlit UI, and the scheduler is an APScheduler loop that runs discovery and scoring on cadence.
-
-## Tech stack
-
-Python 3.11+ · FastAPI · SQLAlchemy + SQLite · Streamlit · Playwright · APScheduler · Gemini / Ollama · LaTeX via tectonic or pdflatex.
-
-## Quick start
+<details>
+<summary><b>macOS and Linux</b></summary>
 
 ```bash
-# 1. Clone and enter the repo
-git clone https://github.com/chiragdhunna/jobctl.git
-cd jobctl
-
-# 2. Create a virtual environment and install dependencies
-python -m venv .venv
-.venv\Scripts\activate
-pip install -r requirements.txt
-
-# 3. Install Playwright Chromium if you plan to use LinkedIn / Indeed discovery
-python -m playwright install chromium
-
-# 4. Configure local secrets and search preferences
-copy .env.example .env
-# edit .env, config/keywords.yaml, and config/base_resume_data.json
-
-# 5. Install a LaTeX engine for PDF generation
-# Windows: install MiKTeX
-# macOS: brew install tectonic
-# Linux: install tectonic or pdflatex through your package manager
-
-# 6. Start the app
-./run.sh
-
-# 7. In another terminal, run one discovery + scoring cycle
-./discover.sh
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+test -f .env || cp .env.example .env
+python jobctl.py
 ```
 
-Then open the dashboard at http://localhost:8501 and the API docs at http://localhost:8000/docs.
+</details>
 
-If you use LinkedIn or Indeed discovery, log into the persistent browser profile once before relying on automated discovery.
+Open the [dashboard](http://127.0.0.1:8501) and keep the terminal running. The [API reference](http://127.0.0.1:8000/docs) is local too. On first launch jobctl creates missing tables and upgrades existing databases in place. Back up your local data before upgrading.
 
-## Configuration
+**The first run**
 
-### `.env`
+1. Open **CV Studio → My profile**. Check the prefilled facts carefully. The tracked files in `config/` may describe another person. Replace them using the local editor. Save a draft or check the confirmation box when everything is accurate.
+2. Check **Role matches**. The strongest six evidence-backed role families drive the search. Edit [keywords.yaml](config/keywords.yaml) for locations, employers and fallback titles. Select sources, threshold and cadence under **Settings**.
+3. Choose **Discover and rank** on Home, then **Start worker**. You can do this before confirming your profile. Browse results in **Recommended**.
+4. Choose **Prepare PDFs locally** to rehearse an application batch. Check **Resume Versions** for the saved files. Preview never opens a form or uploads a document.
 
-These values are read from the environment at startup:
+> [!IMPORTANT]
+> **Live submission is a separate action.** Install the browser with `python -m playwright install chromium`, confirm your profile, set `AUTOMATION_DRY_RUN=false` in your local `.env` and restart the API. Stop any active run. On Home choose **Submit eligible applications**, select portals, review the age and batch limits, authorize this run and click **Start worker**. Live mode may immediately transmit personal data. It never resumes automatically after an API restart.
 
-| Variable                               | Purpose                                                      |
-| -------------------------------------- | ------------------------------------------------------------ |
-| `GEMINI_API_KEY`                       | Gemini key; leave blank to use Ollama.                       |
-| `LLM_PROVIDER`                         | `auto`, `gemini`, or `ollama`.                               |
-| `GEMINI_MODEL`                         | Gemini model name, default `gemini-2.0-flash`.               |
-| `OLLAMA_HOST`                          | Ollama HTTP endpoint, default `http://localhost:11434`.      |
-| `OLLAMA_MODEL`                         | Local Ollama model name, default `llama3.1:8b`.              |
-| `OLLAMA_TIMEOUT`                       | Timeout for long LLM generations.                            |
-| `OLLAMA_NUM_CTX`                       | Context window for long prompts.                             |
-| `RESUME_MODE`                          | `auto` or `base_only`.                                       |
-| `RESUME_TAILOR_STRATEGY`               | `auto`, `patch`, or `full`.                                  |
-| `RESUME_REPAIR_ATTEMPTS`               | Number of repair passes for bad LaTeX output.                |
-| `LATEX_COMPILE_TIMEOUT`                | Timeout per LaTeX compile attempt.                           |
-| `LINKEDIN_EMAIL` / `LINKEDIN_PASSWORD` | Reference only; login is manual.                             |
-| `INDEED_EMAIL` / `INDEED_PASSWORD`     | Reference only; login is manual.                             |
-| `INDEED_DOMAIN`                        | Regional Indeed domain, for example `https://uk.indeed.com`. |
-| `DB_PATH`                              | SQLite path, default `./data/jobs.db`.                       |
-| `BROWSER_PROFILE_DIR`                  | Persistent browser profile for LinkedIn / Indeed discovery.  |
-| `MAX_APPLICATIONS_PER_RUN`             | Per-run cap for application automation.                      |
-| `AUTOMATION_DRY_RUN`                   | Fill forms without clicking the final submit button.         |
+## Run controls
 
-### `config/keywords.yaml`
+Run the following commands in a second terminal with the same Python environment. For an existing Windows installation you can replace `python` with `.\venv\Scripts\python.exe`.
 
-This file defines your job-search defaults:
+| Command | Effect |
+| --- | --- |
+| `python jobctl.py` | Launch the local API and dashboard. The worker starts idle. |
+| `python jobctl.py start` | Start continuous discovery and ranking via the running API. |
+| `python jobctl.py preview` | Continuously prepare missing PDFs for matches with a confirmed profile. |
+| `python jobctl.py status` | Print mode, stage, counts, source results and next cycle. |
+| `python jobctl.py stop` | Request a stop. Check status until `running` is false. |
+| `python -m scheduler.runner --once` | Run a separate discovery and ranking pass without starting the API. |
+| `python -m backend.llm.advisor` | Check machine resources, installed models and current model sizes. |
 
-- target roles,
-- target locations,
-- excluded companies,
-- salary floor,
-- score threshold,
-- platform toggles,
-- source toggles,
-- run interval,
-- ATS company slugs to scrape.
+**Repeat until stopped** waits for the configured interval after each cycle. The default is 60 minutes. The computer and API must stay awake. Closing the dashboard tab leaves the worker running. Ctrl+C in the launch terminal shuts down the services. A separate `python -m scheduler.runner` loop uses its own terminal and stops with Ctrl+C. Run only one coordinator at a time.
 
-Example:
+The home page refreshes its status every five seconds. Stop prevents subsequent actions after the current operation returns. A network call may take time to finish. An already transmitted form cannot be recalled.
+
+### What qualifies for submission?
+
+| Check | Default behavior |
+| --- | --- |
+| Fit | At least 70 out of 100, a matching role and location, at least two skill matches and a description. |
+| Constraints | Excluded employers, apparent seniority or experience gaps, graduation restrictions and unclear UK sponsorship can block automatic queuing. |
+| Freshness | Last 168 hours. Choose any number of hours or 0 for all dates. Undated jobs require a separate opt-in. Live mode also requires the listing to appear in this cycle. |
+| Capacity | Up to 10 attempts per cycle across the selected supported portals. Change it on Home. Highest scores go first. |
+| Submission | Each attempt is saved before form interaction. A newly visible success message is required for automatic confirmation. |
+
+The score is a keyword-based ranking aid. It cannot verify work authorization, salary eligibility, an employer’s exact requirements or your chance of getting an interview. Open the JD to check these points. Age filtering uses source dates when provided, including creation dates or approximate relative ages from some feeds. Discovery time never substitutes for a missing posting date.
+
+**Needs review** means the system encountered an unsupported form, unknown required answer, sign-in, CAPTCHA, attestation, missing confirmation or other uncertainty. Stop the worker, check the employer site and email, then use **Applied → Resolve this attempt**. The previous record is retained. Only select retry after verifying that nothing was submitted. Duplicate checks operate on source IDs and URLs. Cross-postings under different IDs can still occur.
+
+## Job sources
+
+| Source | Discovery | Application path |
+| --- | --- | --- |
+| Greenhouse, Lever, Ashby | Configured public company boards | Visible Playwright session for recognized hosted forms |
+| Workday | Employer-specific CxS endpoints, with Adobe, Mastercard and Cisco examples | Supported signed-in steps only. Complex tenant questions go to review. |
+| SmartRecruiters, Recruitee | Public company postings | Prepare documents and open the original posting |
+| Remotive, Remote OK, Arbeitnow, Jobicy | Public job feeds | Manual submission on the linked site |
+| Adzuna | Optional [developer credentials](https://developer.adzuna.com/) | Manual submission |
+| Other company career pages | Configured pages containing [JobPosting structured data](https://developers.google.com/search/docs/appearance/structured-data/job-posting) | Manual submission |
+| LinkedIn, Indeed, Naukri, Instahyre | Search links and manual posting import on Home | Prepare documents, then submit on the board |
+
+The Muse adapter is disabled by default after its public endpoint returned HTTP 404. Board availability, country coverage and form layouts change. Sources can return zero results. There is no universal internet index or guarantee of portal coverage. Only run form automation where the employer and platform permit it. [LinkedIn's automation rules](https://www.linkedin.com/help/linkedin/answer/a1341543) and [Indeed’s terms](https://www.indeed.com/legal?hl=en_US) restrict third-party bots.
+
+<details>
+<summary><b>Configure a search and add employers</b></summary>
+
+Edit the corresponding entries in [config/keywords.yaml](config/keywords.yaml). Keep a single copy of each YAML key. Set `use_resume_roles: false` if you want only your explicit target titles.
 
 ```yaml
+use_resume_roles: true
+target_roles: ["Backend Developer", "Full Stack Developer"]
+locations: ["India", "Remote"]
+exclude_companies: []
+career_pages:
+  - https://careers.example.org/jobs
 ats_companies:
-  greenhouse: ["stripe", "gitlab", "databricks"]
-  lever: ["leverdemo", "plaid"]
-  ashby: ["ramp", "notion", "openai"]
-  workday: []
+  greenhouse: ["gitlab", "mongodb"]
+  lever: ["coupa"]
+  ashby: ["notion"]
+  workday:
+    - name: Adobe
+      site_url: https://adobe.wd5.myworkdayjobs.com/en-US/external_experienced
+      cxs_url: https://adobe.wd5.myworkdayjobs.com/wday/cxs/adobe/external_experienced/jobs
 ```
 
-Workday is tenant-specific. To add a Workday board, use objects shaped like this:
+Replace the example career URL with the employer’s actual public page. The career crawler reads static HTTPS pages, checks robots rules, follows one level of same-host job links and limits a scan to eight pages per host and 32 overall. Workday checks the first 20 results per query and limits new detail fetches per tenant. A recent detail record can be reused for 24 hours.
 
-```yaml
-workday:
-  - name: "Some Company"
-    cxs_url: "https://company.wd1.myworkdayjobs.com/wday/cxs/company/External/jobs"
-    site_url: "https://company.wd1.myworkdayjobs.com/en-US/External"
-```
+</details>
 
-### Runtime overrides
+<details>
+<summary><b>Workday sign-in and account creation</b></summary>
 
-The dashboard Settings page writes runtime overrides into the `settings` table. Those values win over `keywords.yaml` for:
-
-- `score_threshold`
-- `platform_toggles`
-- `source_toggles`
-- `run_interval_minutes`
-
-## LLM setup: Gemini vs Ollama
-
-Every LLM call goes through `backend/llm/client.py`. The provider behavior is:
-
-| `LLM_PROVIDER` | Behavior                                                                                                                 |
-| -------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `auto`         | Gemini if `GEMINI_API_KEY` is present; otherwise Ollama. If Gemini fails at runtime, the client can fall back to Ollama. |
-| `gemini`       | Force Gemini only.                                                                                                       |
-| `ollama`       | Force local Ollama only.                                                                                                 |
-
-### Gemini
-
-Gemini is the best choice for quality and speed if you want remote inference. Create a key at https://aistudio.google.com/app/apikey and set `GEMINI_API_KEY`.
-
-### Ollama
-
-Ollama keeps everything local. Install it from https://ollama.com, then pull a model before the first run:
+Stop the worker first so the browser profile is available. Use the exact configured employer name.
 
 ```bash
-ollama pull llama3.1:8b
+python -m automation.workday_account list
+python -m automation.workday_account login "Adobe"
+python -m automation.workday_account create "Adobe"
 ```
 
-Suggested models by hardware:
+Use **login** for an existing account. Use **create** only when you want a new account on that tenant. The command opens a visible browser and asks before filling or submitting. You can log in manually. A generated password is stored in the native OS keyring under `jobctl-workday:<tenant-host>` with the profile email. Saving a password does not prove the account was created. Complete consent, OTP, CAPTCHA and verification in the browser. The assistant checks for the profile email and a sign-out control. It never reads your inbox for codes.
 
-| Hardware        | Suggested model                 | Notes                                       |
-| --------------- | ------------------------------- | ------------------------------------------- |
-| Low-VRAM laptop | `llama3.1:8b`                   | Balanced default.                           |
-| 12 GB+ VRAM     | `qwen2.5:14b` or `mistral-nemo` | Stronger at strict JSON and longer outputs. |
+</details>
 
-The app checks both provider status and Ollama reachability on the dashboard Settings page and through `GET /settings/llm-status`.
+## CV Studio
 
-## Running the app
+A job description supplies relevance signals. The saved profile supplies the facts.
 
-The repository intentionally separates the long-running UI/backend process from the batch discovery pipeline.
+- Import a selectable-text PDF up to 10 pages or UTF-8 text up to 3 MB. Review extracted contact details and recognized skills, then complete any missing history, qualifications or projects.
+- Add experience bullets, employment dates, education, technologies, links and certifications. Record exact screening questions and approved answers separately. Leave unknown values blank.
+- Paste a JD or choose a saved job. The renderer ranks full entries, measures them and verifies the output is a single A4 page. It fails explicitly when content cannot fit. No TeX installation is required.
+- The cover letter uses selected evidence. Download it as text or a PDF when it fits. Packets for saved jobs appear in **Resume Versions**.
+- Optionally enable AI selection. Only valid IDs of your supplied achievements can influence the order. Invalid model responses fall back to local ranking. Private screening answers stay outside this prompt.
+
+## AI providers
+
+| `LLM_PROVIDER` | Behavior |
+| --- | --- |
+| `ollama` | Use local Ollama for model requests. No hosted LLM key required. |
+| `auto` | Use Gemini when its key is configured. Otherwise use Ollama. |
+| `gemini` | Use `GEMINI_API_KEY` and `GEMINI_MODEL`. Check [free-tier availability and data use](https://ai.google.dev/gemini-api/docs/pricing). |
+| `openai` | Explicit opt-in with `OPENAI_API_KEY` and `OPENAI_MODEL`. API charges may apply. |
+| `anthropic` | Explicit opt-in with `ANTHROPIC_API_KEY` and `ANTHROPIC_MODEL`. API charges may apply. |
+
+Every hosted provider falls back to local Ollama after a request failure, quota error or unusable JSON response. The API waits at least `LLM_COOLDOWN_SECONDS` before trying that provider again. The default is 300 seconds. **Settings** shows the next provider, last successful provider, cooldown and Ollama connection. Keep secrets in [your local environment](.env.example). Restart the API after changes.
+
+**For no hosted inference charges**, use `LLM_PROVIDER=ollama` or leave the hosted keys empty. The app does not inspect cloud billing plans. A configured key can bill its project. Hosted requests can contain job descriptions and selected résumé information. Review that tradeoff before enabling them.
+
+### Choose a local model
 
 ```bash
-./run.sh
-./discover.sh
-./discover.sh --loop
+python -m backend.llm.advisor
+python -m backend.llm.advisor --offline
+python -m backend.llm.advisor --json
 ```
 
-- `./run.sh` starts the backend API and the dashboard.
-- `./discover.sh` runs one discovery + scoring cycle and exits.
-- `./discover.sh --loop` keeps that pipeline running on the configured interval.
+The advisor reads RAM, CPU, NVIDIA VRAM where available, the local model inventory and current size metadata for a curated [Ollama library](https://ollama.com/library/qwen3/tags) shortlist. It separates what can fit now from what might fit after closing other applications. It estimates memory use and never downloads a model. It does not measure writing quality or tokens per second.
 
-Useful direct commands:
+After installing [Ollama](https://ollama.com/download), run `ollama pull <suggested-tag>` if needed. For a resource-conscious setup, use the following settings.
+
+```dotenv
+LLM_PROVIDER=ollama
+OLLAMA_HOST=http://127.0.0.1:11434
+OLLAMA_MODEL=auto
+OLLAMA_NUM_CTX=8192
+OLLAMA_NUM_THREAD=2
+OLLAMA_TIMEOUT=180
+```
+
+`OLLAMA_HOST=auto` can find a single local Ollama process listening on IPv4 loopback, including a nonstandard port. Set an explicit host if more than one daemon runs. Automatic model selection uses an installed, recognized model and can decline inference under memory pressure. Cloud-backed Ollama models are rejected. See [Ollama’s local-only settings](https://docs.ollama.com/faq#how-do-i-disable-ollamas-cloud-features).
+
+**Chat subscriptions** · CV Studio includes a copyable review prompt for ChatGPT or Claude. Check the prompt before pasting. [ChatGPT Plus](https://help.openai.com/en/articles/6950777-what-is-chatgpt-plus) and [Claude subscription access](https://code.claude.com/docs/en/legal-and-compliance) are separate from this app’s direct API integrations. Jobctl never asks for a chat session cookie.
+
+## Outreach
+
+**Outreach** surfaces literal email addresses and LinkedIn URLs found in posting text. You can inspect supported public ATS pages, search for people at the employer, or add a contact manually. Confirm the recipient and role. An address in a job listing may be for support or accessibility.
+
+Save a reusable template, add context about the recipient and prepare a connection request, LinkedIn message or cold email with a five-minute call request. Optional AI drafts require your review. **Board Profiles** prepares a professional headline, summary, relevant experience and post copy for selected boards. Publish social messages and profile updates yourself.
+
+### Optional Gmail connection
+
+1. Follow [Google’s Gmail API setup](https://developers.google.com/workspace/gmail/api/quickstart/python). Enable Gmail, configure consent and create a Desktop OAuth client. Add your account as a test user if required.
+2. Put the client file in `data/gmail-client.json`. On the backend computer, run the following commands.
 
 ```bash
-uvicorn backend.main:app --reload --port 8000
-python -m scheduler.runner --once
-streamlit run dashboard/app.py
+python -m backend.outreach.gmail connect
+python -m backend.outreach.gmail status
 ```
 
-### Browser login flow
+3. Open **Outreach**. Save edits before creating a Gmail draft. To enable direct delivery, set `GMAIL_ALLOW_SEND=true` and restart. Each email requires confirmation of the sender, recipient, subject and exact contents.
 
-LinkedIn and Indeed discovery use your own logged-in persistent browser profile. The login itself is not automated.
+The OAuth refresh token lives in the OS keyring. Gmail authorization includes draft management and sending. No scheduled task sends mail. Check Gmail before taking further action after an uncertain delivery. Disconnect with `python -m backend.outreach.gmail disconnect`.
+
+## How it runs
+
+```mermaid
+flowchart LR
+    A[Public boards] --> B[Discovery workers]
+    C[Career pages] --> B
+    B --> D[(Local SQLite)]
+    E[Confirmed profile] --> F[Fit and CV selection]
+    D --> F
+    F --> G[Preview PDFs]
+    F --> H{Live authorized?}
+    H -->|Yes| I[Visible form agent]
+    I --> J[Receipt or review]
+    J --> D
+    F --> K[Outreach drafts]
+    K -->|Personal review| L[Gmail]
+```
+
+Three concurrent feed readers share a single database writer per batch. Indexed SQLite queries and write-ahead logging keep the dashboard responsive. The coordinator runs one visible browser session at a time. Bulk scoring never calls a model. Optional inference is serialized to limit memory spikes.
+
+The workflow uses small Python agents with explicit inputs and persisted results. At this scale, SQL filters and direct evidence matching keep the decision trace readable without an embedding service, vector database or LangChain dependency.
+
+| Local data | Purpose |
+| --- | --- |
+| `data/jobs.db` | Jobs, matches, attempts, settings, drafts, agent activity and review history |
+| `data/profile.json` | Your private edited profile and exact screening answers |
+| `data/resumes/` | Generated CVs and letters |
+| `browser_profiles/` | Dedicated browser session cookies |
+| `.env` | Provider credentials and local controls |
+
+**Privacy** · Local files may contain personal data in plain text. Restrict access to your account. Keep this unauthenticated app on loopback. Never expose the API or Streamlit port publicly. The bundled `config/base_resume_data.json` and `config/base_resume.tex` are tracked by Git. Use CV Studio for private edits. Back up the data directory while the app is stopped. Clearing history removes duplicate protection.
+
+<details>
+<summary><b>Development, tests and Docker</b></summary>
 
 ```bash
-python -m automation.linkedin_apply --login
-python -m automation.indeed_apply --login
+python -m pip install -r requirements-dev.txt
+python -m playwright install chromium
+python -m pytest -q
+python -m compileall -q backend automation dashboard scheduler
 ```
 
-Open the browser, sign in manually, then save the session by closing the browser or following the terminal prompt.
+Tests use temporary databases, local HTML fixtures, synthetic profiles and simulated provider responses. Browser tests may skip if Chromium is missing. To use Docker for the dashboard and API, create your `.env` and run `docker compose up --build`. Live browser submissions are disabled in Compose. Use the host for Workday setup and Gmail.
 
-### Windows notes
-
-- `./run.sh` auto-detects the Windows virtualenv layout.
-- If the login command is running in Git Bash, use `winpty` if stdin handling is awkward.
-- For PDF generation on Windows, install MiKTeX and compile `config/base_resume.tex` once to preload missing packages.
-
-### Docker
-
-```bash
-docker compose up --build
-```
-
-The container setup covers the API and dashboard. Browser-based discovery and the scheduler still need a host browser/session, so keep LinkedIn/Indeed toggles off for container-only runs unless you know what you are doing.
-
-## Dashboard tour
-
-The dashboard is the main operating surface.
-
-- **Home** — pipeline status, active LLM provider, and one-click discovery / scoring.
-- **Recommended** — best-fit jobs first, with score, reasoning, posting link, tailored resume, quick base resume, applied tracking, and skip controls.
-- **Applied** — jobs you marked as applied, with filters for platform, status, and date.
-- **Settings** — score threshold, platform/source toggles, run interval, and live LLM/Ollama status.
-- **Resume Versions** — every generated resume per job, with PDF download and LaTeX view.
-- **Outreach** — review-only outreach drafts for recruiter / hiring-manager contact.
-- **Agent Activity** — agent runs, trace steps, and tool-call history.
-- **Suggestions** — human review queue for agent proposals.
-
-The dashboard talks to the backend over HTTP, so it operates on the same data and settings as the scheduler.
-
-## API surface
-
-The main FastAPI app lives in `backend/main.py` and mounts these routers:
-
-- `GET /health` — liveness check.
-- `GET /settings` / `PUT /settings` — read and edit runtime settings.
-- `GET /settings/llm-status` — live provider and Ollama reachability status.
-- `POST /settings/clear-data` — destructive data reset with confirmation.
-- `GET /jobs` — list jobs.
-- `POST /jobs/scrape` — run discovery now.
-- `GET /jobs/recommended` — ranked jobs, highest fit first.
-- `POST /jobs/{id}/score` and `POST /jobs/score` — score a single job or all new jobs.
-- `POST /jobs/{id}/resume` — generate a resume for a job.
-- `POST /jobs/{id}/answers` — generate grounded answers for application questions.
-- `GET /jobs/{id}/resumes` and `GET /jobs/resume-version/{rv_id}` — inspect generated resume versions.
-- `POST /jobs/{id}/mark-applied` / `POST /jobs/{id}/unmark-applied` — applied tracking.
-- `GET /outreach` — jobs with outreach state.
-- `POST /outreach/{job_id}/regenerate` — rebuild contact and drafts.
-- `PUT /outreach/{job_id}/contact` — manually set a contact.
-- `PUT /outreach/{job_id}/draft/{draft_id}` — edit a draft.
-- `PUT /outreach/{job_id}/draft/{draft_id}/mark-sent` — record that you sent it yourself.
-- `GET /agents/runs` / `GET /agents/runs/{run_id}/steps` — agent traces.
-- `POST /agents/run` — trigger an autonomous agent cycle.
-- `GET /agents/suggestions` / `POST /agents/suggestions/{id}/review` — review the agent proposal queue.
-- `GET /agents/research/{company_name}` — company research lookup.
-- `GET /debug/llm-check` — simple provider smoke test.
-
-## Agentic AI layer
-
-The agentic layer is separate from the main discovery scheduler. It is designed for controlled, inspectable automation rather than hidden background behavior.
-
-### Orchestrated agent cycle
-
-`POST /agents/run` triggers `AgentOrchestrator.run_pipeline_cycle()`.
-
-That cycle currently does the following:
-
-1. Generates discovery suggestions.
-2. Evaluates unscored jobs with fit reasoning.
-3. Moves strong matches into a queued state.
-4. Drafts outreach when the fit is high enough.
-5. Records agent runs and steps for later inspection.
-
-### Research agent
-
-The research agent builds a lightweight company profile using cached data first, then the database, then the LLM if needed. The output is cached so the same company does not need to be researched repeatedly.
-
-### Fit agent
-
-The fit agent evaluates a job against your resume and produces the structured data that powers fit scores, recommendations, and the reasoning shown in the dashboard.
-
-### Tailoring agent
-
-The tailoring agent produces resume-tailoring content in JSON form, then the LaTeX engine turns that into an updated resume document.
-
-### Outreach agent
-
-The outreach agent drafts a short LinkedIn message or email based on the role and company context. It never sends anything automatically.
-
-### Reflection agent
-
-The reflection agent summarizes outcomes and proposes strategy changes, such as threshold tweaks or keyword additions. Those proposals land in the suggestions queue for human review.
-
-## How the pipeline works
-
-The scheduler loop in `scheduler/runner.py` handles the main recurring pipeline. On each interval it:
-
-1. Scrapes ATS boards.
-2. Scrapes public job boards.
-3. Optionally discovers LinkedIn and Indeed postings through your logged-in browser profile.
-4. Scores all new jobs.
-5. Optionally generates outreach drafts for jobs that should be followed up.
-
-Jobs at or above your score threshold appear on the Recommended page. From there you can:
-
-- open the posting,
-- generate a tailored resume,
-- compile your base resume quickly,
-- mark the job as applied,
-- undo a mistaken applied mark,
-- or skip the job.
-
-The scheduler logs a condensed summary to the console and `logs/scheduler.log`.
-
-### Status flow
-
-The main job statuses are:
-
-- `new`
-- `scored`
-- `queued`
-- `applied`
-- `skipped`
-- `failed`
-- `needs_review`
-
-## Data model
-
-SQLite is accessed through SQLAlchemy models. The key tables are:
-
-- `jobs` — discovered postings and score data.
-- `applications` — application history and submission notes.
-- `resume_versions` — generated LaTeX and PDF paths for a job.
-- `settings` — runtime overrides stored as JSON.
-- `agent_runs` — top-level agent cycle records.
-- `agent_steps` — trace entries for each agent node.
-- `suggestions` — human-review proposals from the agent layer.
-- `company_research` — cached company summaries.
-- outreach contact and draft tables for review-only message drafting.
-
-## Responsible use
-
-This project is intended to help you manage your own job search.
-
-- Public ATS and job-board discovery is mostly ordinary read-only API usage.
-- LinkedIn and Indeed discovery uses your own logged-in browser session and should be enabled only if you are comfortable with the relevant site terms.
-- Outreach is draft-only. There is no send endpoint, no background auto-send, and no hidden submission path.
-- Keep `.env`, `data/`, `logs/`, and the browser profile out of version control.
-
-### Legacy automation modules
-
-The older ATS apply automation still exists under `automation/`, but it is not the primary path used by the scheduler. The main app flow is discovery, scoring, tailoring, manual review, and explicit user action.
+</details>
 
 ## Troubleshooting
 
-- **Ollama not reachable** — start it with `ollama serve` and pull a model, or set `GEMINI_API_KEY`.
-- **Ollama times out on resume generation** — increase `OLLAMA_TIMEOUT`, use a smaller model, increase `OLLAMA_NUM_CTX`, or switch to Gemini.
-- **Generated LaTeX does not compile** — install `tectonic` or `pdflatex`. The app stores the LaTeX even if the PDF compilation fails.
-- **Resume generation falls back to base resume** — that is expected when tailoring fails or the LLM is unavailable.
-- **LinkedIn / Indeed discovery says not logged in** — run the manual login flow for that platform once.
-- **Scores look wrong** — improve `config/base_resume_data.json`, tune your target roles and keywords, or use a stronger model.
-- **Agent suggestions look off** — review them in the Suggestions page before accepting anything.
+| Symptom | What to check |
+| --- | --- |
+| Worker says **OFF** | Launching the API leaves it idle. Click **Start worker**. |
+| Many listings and no applications | Check the mode, confirmation, active sources, location, experience gaps, age and undated setting. A recommendation can be too old for live submission. |
+| Form is stuck in review | Check the original site. Add missing exact questions in CV Studio. Verify the outcome before choosing retry. |
+| Ollama is slow or unavailable | Run the advisor, close memory-heavy applications and check the daemon port. Leave optional AI selection off while resources are tight. |
+| Dashboard cannot connect | Check [API health](http://127.0.0.1:8000/health) and ensure only one launcher owns ports 8000 and 8501. |
+| A source is empty | Check employer slugs, public availability, search criteria and **Agent Activity**. An employer may have changed systems. |
 
-## Project structure
+<div align="center">
 
-```text
-backend/        FastAPI app, config, DB models, LLM client, scrapers, scoring,
-               resume tailoring, answer generation, outreach, agent graph, routers
-automation/     Playwright browser automation and legacy ATS apply helpers
-dashboard/      Streamlit multi-page dashboard and API client
-scheduler/      APScheduler discovery + scoring loop
-config/         keywords.yaml and base_resume_data.json
-tests/          test coverage for agent and app behavior
-run.sh          local launcher for backend + dashboard
-discover.sh     one discovery/scoring pipeline run or loop
-docker-compose.yml / Dockerfile   optional API + dashboard container setup
-```
+[Back to top](#top) · [Configuration](config/keywords.yaml) · [Environment example](.env.example) · [Tests](tests/)
 
-## Closing note
-
-The project is intentionally opinionated: the system automates the boring parts, but it keeps the final application and outreach decisions in your control.
+</div>
