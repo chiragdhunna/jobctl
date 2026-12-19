@@ -170,3 +170,25 @@ def test_offline_form_submission(tmp_path, monkeypatch, required, cancel):
                 assert "Confirmed" in forms.submit(*args)
         finally:
             browser.close()
+
+
+def test_all_dashboard_scripts_compile():
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1]
+    for path in (root / "dashboard").rglob("*.py"):
+        compile(path.read_bytes(), str(path), "exec")
+
+
+@pytest.mark.parametrize("phrase", [
+    "6+ years of software development experience",
+    "3–5 years of hands-on software engineering experience",
+    "Minimum 4 years' experience",
+    "10+ years shipping products",
+    "8-12 yrs",
+])
+def test_experience_screening(phrase):
+    from backend.scoring.matching import Matcher
+    job = posting(title="Python Engineer " + phrase)
+    result = Matcher(PROFILE).evaluate(job)
+    assert not result["eligible"]
+    assert "years" in " ".join(result["gaps"])

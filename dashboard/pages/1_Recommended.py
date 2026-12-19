@@ -104,7 +104,7 @@ for j in jobs[:RENDER_CAP]:
                     except api.APIError as exc:
                         st.error(str(exc))
             with bcols[2]:
-                if st.button("Show JD", key=f"jd_{j['id']}", width="stretch"):
+                if st.button("Show JD", key=f"show_jd_{j['id']}", width="stretch"):
                     try:
                         st.session_state[f"jd_{j['id']}"] = api.get_job(j["id"])["description_raw"]
                     except api.APIError as exc:
@@ -138,16 +138,10 @@ for j in jobs[:RENDER_CAP]:
                     st.text(jd)
             if details.get("matched_skills") or details.get("gaps"):
                 with st.expander("Why this score"):
-                    if letter := st.session_state.get(f"letter_{j['id']}"):
-                with st.expander("Cover letter", expanded=True):
-                    st.text(letter)
-            if jd := st.session_state.get(f"jd_{j['id']}"):
-                with st.expander("Job description", expanded=True):
-                    st.text(jd)
-            if details.get("matched_skills"):
-                        st.markdown("**You match:** " + ", ".join(details["matched_skills"][:12]))
+                    if details.get("matched_skills"):
+                        st.write("Matching skills · " + ", ".join(details["matched_skills"][:12]))
                     if details.get("gaps"):
-                        st.markdown("**Gaps to address:** " + ", ".join(details["gaps"][:8]))
+                        st.write("Review · " + ", ".join(details["gaps"][:8]))
 
             rv_id = st.session_state.get(f"rv_{j['id']}") or j.get("resume_version_id")
             if rv_id:
