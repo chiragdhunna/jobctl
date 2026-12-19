@@ -62,5 +62,7 @@ for v in versions:
         )
         if v.get("compiled"):
             st.link_button("Download PDF", api.resume_download_url(v["id"]))
+        if v.get("has_letter"):
+            st.link_button("Download cover letter", api.resume_download_url(v["id"]).replace("resume-download", "cover-letter"))
         if v["tex_chars"] and st.button("View legacy LaTeX", key=f"tex_{v['id']}"):
             st.code(api.get_resume_version(v["id"])["tex_content"], language="latex")

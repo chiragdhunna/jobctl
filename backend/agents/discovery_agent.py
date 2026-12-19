@@ -8,7 +8,7 @@ from typing import Any, Dict, List
 from sqlalchemy.orm import Session
 
 from backend.llm.client import generate
-from backend.config import load_keywords
+from backend.config import load_keywords, target_roles as search_roles
 from backend.db.models import Suggestion, Job
 
 logger = logging.getLogger("jobctl.agents.discovery")
@@ -17,7 +17,7 @@ logger = logging.getLogger("jobctl.agents.discovery")
 def run_discovery_suggestions(db: Session) -> List[Dict[str, Any]]:
     """Analyze recent job discovery outcomes and propose keyword or ATS additions."""
     keywords = load_keywords()
-    target_roles = keywords.get("target_roles", [])
+    target_roles = search_roles()
     locations = keywords.get("locations", [])
 
     # Get recent jobs stats
@@ -44,7 +44,9 @@ If no suggestions are needed, return []."""
         raw = generate(prompt, expect_json=True)
         data = json.loads(raw)
         if isinstance(data, list):
-            for item in data:
+            for item in data[:2]:
+                if not isinstance(item, dict):
+                    continue
                 kind = item.get("kind", "keyword")
                 payload = item.get("payload", {})
                 

@@ -26,7 +26,7 @@ from backend.db.session import DB_PATH, SessionLocal, init_db
 from backend.profile import load_profile
 from backend.resume_tailor.studio import packet_for_job
 from backend.routers.settings import effective_settings
-from backend.scoring.matching import rank_jobs, within_window
+from backend.scoring.matching import rank_jobs
 from backend.scrapers.ats_boards_scraper import run_ats_scrape
 from backend.scrapers.web_boards_scraper import run_web_scrape
 
@@ -89,11 +89,17 @@ def _applications(db, options, settings, stopped, report, cycle_start):
     else:
         stmt = stmt.where(~Job.resume_versions.any())
     stmt = stmt.order_by(Job.fit_score.desc(), Job.posted_at.desc(), Job.id.desc())
-    jobs = [job for job in db.scalars(stmt) if within_window(job, options.max_age_hours, options.include_undated)]
+    from sqlalchemy import or_
+    now = utcnow()
+    window = Job.posted_at <= now
+    if options.max_age_hours:
+        window &= Job.posted_at >= now - dt.timedelta(hours=options.max_age_hours)
+    stmt = stmt.where(or_(window, Job.posted_at.is_(None)) if options.include_undated else window)
+    jobs = db.scalars(stmt.limit(options.cap)).all()
     totals["eligible"] = len(jobs)
     with ExitStack() as stack:
         context = None
-        for job in jobs[:options.cap]:
+        for job in jobs:
             if stopped():
                 break
             if load_profile() != profile:
@@ -121,7 +127,9 @@ def _applications(db, options, settings, stopped, report, cycle_start):
                     stack.callback(context.close)
                 report(job.source, {"job_id": job.id, "stage": "checking form"})
                 page = context.new_page()
-                note = ats_apply.submit(page, job, packet, profile, stopped)
+                def cancelled():
+                    return stopped() or load_profile() != profile
+                note = ats_apply.submit(page, job, packet, profile, cancelled)
                 attempt.status = "submitted"
                 job.status = JobStatus.APPLIED
                 totals["submitted"] += 1

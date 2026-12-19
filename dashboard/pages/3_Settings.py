@@ -111,9 +111,9 @@ st.divider()
 config_comment("run manually")
 c1, c2 = st.columns(2)
 if c1.button("🔎 Discover jobs now", width="stretch"):
-    with st.spinner("Scraping every enabled source…"):
+    with st.spinner("Starting discovery and ranking…"):
         try:
-            st.success(api.scrape_now()["summary"])
+            st.success(api._req("POST", "/worker/start", json={"continuous": False})["stage"])
         except api.APIError as exc:
             st.error(str(exc))
 if c2.button("🧮 Score new jobs", width="stretch"):

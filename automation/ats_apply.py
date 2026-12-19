@@ -92,7 +92,7 @@ def _fill(root, packet, profile, check, state):
         if field.get_attribute("type") == "hidden":
             continue
         info = _field_info(field)
-        kind, label = info["type"], info["label"]
+        kind, label = info["type"], info["label"].strip(" *✱✳")
         if info["disabled"] or kind in ("button", "reset", "submit", "image"):
             continue
         if kind == "file":
@@ -115,6 +115,8 @@ def _fill(root, packet, profile, check, state):
             continue
         if kind == "password" or re.search(r"password|verification code|one.time|captcha|signature|certify|consent", label, re.I):
             raise Review("Verification or attestation required")
+        if kind == "email" and not label:
+            label = "Email"
         answer = known_answer(label, profile)
         if label.lower().strip(" *:") in ("cover letter", "additional information"):
             answer = packet["cover_letter"]
@@ -146,6 +148,8 @@ def submit(page, job, packet, profile, stopped):
     page.goto(target, wait_until="domcontentloaded", timeout=25000)
     check()
     if job.source == "workday":
+        if not page.get_by_text(profile["email"], exact=True).first.is_visible():
+            raise Review("Confirm the Workday session and profile email manually")
         page.locator('[data-automation-id="adventureButton"], [data-automation-id="applyButton"]').first.click()
         page.get_by_text("Apply Manually", exact=True).first.click()
     elif job.source == "ashby":
@@ -171,9 +175,11 @@ def submit(page, job, packet, profile, stopped):
                 raise Review("The form has unanswered or invalid fields")
             if page.get_by_text(RECEIPT).first.is_visible():
                 raise Review("Existing confirmation found, check for a prior application")
-            action = root.get_attribute("action")
-            if action and urlsplit(action).netloc and urlsplit(action).netloc != urlsplit(target).netloc:
-                raise Review("The form sends to another site")
+            if not button.evaluate("""el => !el.form || (
+                new URL(el.getAttribute("formaction") || el.form.action, location.href).origin === location.origin
+                && !el.hasAttribute("formmethod")
+            )"""):
+                raise Review("The form sends to another site or changes submission method")
             check()
             button.click(timeout=4000)
             page.get_by_text(RECEIPT).first.wait_for(state="visible", timeout=10000)

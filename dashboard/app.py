@@ -1,4 +1,6 @@
 """Local control center. The live indicator only polls lightweight SQL aggregates."""
+from urllib.parse import quote_plus
+
 import streamlit as st
 
 import api_client as api
@@ -88,6 +90,19 @@ if st.button("Start worker", type="primary", disabled=mode == "live" and (not co
         st.rerun()
     except api.APIError as exc:
         st.error(str(exc))
+
+with st.expander("Find jobs on LinkedIn, Indeed, Naukri and Instahyre"):
+    query = st.text_input("Search term", value=next(iter(settings["roles"]), ""))
+    place = st.text_input("Search location", value="India")
+    role, loc = quote_plus(query), quote_plus(place)
+    for col, (name, url) in zip(st.columns(4), {
+        "LinkedIn": f"https://www.linkedin.com/jobs/search/?keywords={role}&location={loc}&sortBy=DD",
+        "Indeed": f"https://in.indeed.com/jobs?q={role}&l={loc}&sort=date",
+        "Naukri": f"https://www.naukri.com/{role.replace('+', '-')}-jobs-in-{loc.replace('+', '-')}",
+        "Instahyre": "https://www.instahyre.com/candidate/opportunities/",
+    }.items()):
+        col.link_button(name, url)
+    st.caption("Open your chosen board, then paste a listing below to rank it and prepare a CV.")
 
 with st.expander("Add a posting from LinkedIn, Indeed or another site"):
     st.caption("Paste the original description. Imported jobs stay available for manual submission.")

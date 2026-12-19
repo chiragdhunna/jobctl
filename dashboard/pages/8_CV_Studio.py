@@ -175,12 +175,16 @@ def _build():
             "company": b.text_input("Company"),
             "description": st.text_area("Job description", height=220, max_chars=100_000),
         }
+    body["use_ai"] = st.checkbox("Ask the configured model to rank my existing achievements", value=False)
+    if body["use_ai"]:
+        st.caption("This shares job text, achievements, project descriptions and certifications with the configured provider. The model can only select entries.")
     if st.button("Build CV and cover letter", type="primary"):
-        st.session_state.studio_packet = (body, api._req("POST", "/studio/packet", json=body))
+        st.session_state.studio_packet = (body, api._req("POST", "/studio/packet", json=body, timeout=api.LLM_TIMEOUT))
     previous, packet = st.session_state.get("studio_packet", ({}, None))
     if not packet or previous != body:
         return
     st.divider()
+    st.caption(packet["method"])
     if packet["matched_skills"]:
         st.caption("Matching skills · " + ", ".join(packet["matched_skills"]))
     else:

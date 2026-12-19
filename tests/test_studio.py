@@ -192,3 +192,18 @@ def test_file_import_produces_only_unverified_suggestions(api, facts):
     assert "Éva Taylor" in result["text"]
     assert not profile.PROFILE_PATH.exists()
     assert client.post("/studio/import", files={"file": ("cv.txt", b"\x00")}).status_code == 422
+
+
+def test_ai_can_only_select_existing_items(monkeypatch, facts):
+    from backend.agents import tailoring_agent
+    captured = []
+    def fake(prompt, **kwargs):
+        captured.append(prompt)
+        return '{"ids":[0],"new_claim":"fabricated internship"}'
+    monkeypatch.setattr(tailoring_agent, "generate", fake)
+    packet = studio.create_packet("Python role", profile=facts, use_ai=True)
+    assert packet["method"] == "Model-assisted selection"
+    assert "fabricated internship" not in packet["text"] + packet["cover_letter"]
+    assert facts["email"] not in captured[0]
+    monkeypatch.setattr(tailoring_agent, "generate", lambda *a, **kw: '{"ids":[-1]}')
+    assert studio.create_packet("Python", profile=facts, use_ai=True)["method"].startswith("Local")

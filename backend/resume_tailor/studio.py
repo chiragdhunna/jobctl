@@ -233,8 +233,9 @@ def _letter_pdf(facts, letter):
         return None
 
 
-def create_packet(description: str, title: str = "", company: str = "", profile: dict | None = None) -> dict:
-    """Generate bytes in memory. No LLM calls, web downloads or writes."""
+def create_packet(description: str, title: str = "", company: str = "", profile: dict | None = None,
+                  *, use_ai: bool = False) -> dict:
+    """Render verified material. Optional AI may rank existing facts by ID only."""
     profile = profile if profile is not None else load_profile()
     if profile.get("verified") is not True:
         raise ValueError("Review and confirm your facts in CV Studio first.")
@@ -244,9 +245,14 @@ def create_packet(description: str, title: str = "", company: str = "", profile:
     title, company = (" ".join((field or "").split())[:250] for field in (title, company))
     words, role = _tokens(description[:100_000]), _tokens(title)
 
+    bonuses, method = {}, "Local selection"
+    if use_ai:
+        from backend.agents.tailoring_agent import select_evidence
+        bonuses, method = select_evidence(facts, title, description)
+
     def score(*parts):
         tokens = _tokens(" ".join(parts))
-        return len(tokens & words) + 2 * len(tokens & role)
+        return len(tokens & words) + 2 * len(tokens & role) + max((bonuses.get(p, 0) for p in parts), default=0)
 
     skills = list(dict.fromkeys(
         [s for group in facts["skills"].values() for s in group]
@@ -265,14 +271,14 @@ def create_packet(description: str, title: str = "", company: str = "", profile:
         pdf, text = _layout(facts, score, ranked)
         letter_pdf = _letter_pdf(facts, letter)
     return {
-        "pdf": pdf, "text": text, "matched_skills": matched,
+        "pdf": pdf, "text": text, "matched_skills": matched, "method": method,
         "cover_letter": letter, "cover_letter_pdf": letter_pdf,
     }
 
 
-def packet_for_job(db, job, profile: dict | None = None) -> dict:
+def packet_for_job(db, job, profile: dict | None = None, *, use_ai=False) -> dict:
     """Store an immutable PDF in the same history as the existing résumé UI."""
-    packet = create_packet(job.description_raw, job.title, job.company, profile)
+    packet = create_packet(job.description_raw, job.title, job.company, profile, use_ai=use_ai)
     RESUME_DIR.mkdir(parents=True, exist_ok=True)
     path = RESUME_DIR / f"job_{job.id}_cv_{uuid4().hex}.pdf"
     letter_path = path.with_name(path.name.replace("_cv_", "_letter_"))

@@ -31,6 +31,7 @@ from backend.scoring.gemini_scorer import score_and_store
 from backend.scrapers.ats_boards_scraper import run_ats_scrape
 
 import os
+from pathlib import Path
 
 router = APIRouter(prefix="/jobs", tags=["jobs"])
 
@@ -158,6 +159,8 @@ def mark_applied(
     job = crud.get_job(db, job_id)
     if job is None:
         raise HTTPException(status_code=404, detail="Job not found")
+    if any(a.status == "submitted" for a in job.applications):
+        return job_to_dict(job)
     payload = payload or MarkAppliedRequest()
     rv = crud.latest_resume_version(db, job_id)
     notes = "Marked applied manually by owner"
@@ -190,6 +193,8 @@ def unmark_applied(job_id: int, db: Session = Depends(get_db)) -> Dict[str, Any]
         ):
             db.delete(app)
             removed += 1
+    if not removed:
+        raise HTTPException(409, "Only a manual mark can be undone.")
     new_status = JobStatus.SCORED if job.fit_score is not None else JobStatus.NEW
     crud.set_job_status(db, job, new_status)
     db.commit()
@@ -213,6 +218,18 @@ def download_resume(rv_id: int, db: Session = Depends(get_db)):
     if not rv.pdf_path or not os.path.exists(rv.pdf_path):
         raise HTTPException(status_code=404, detail="No compiled PDF for this resume version")
     return FileResponse(rv.pdf_path, media_type="application/pdf", filename=os.path.basename(rv.pdf_path))
+
+
+@router.get("/cover-letter/{rv_id}")
+def download_cover_letter(rv_id: int, db: Session = Depends(get_db)):
+    from backend.resume_tailor.studio import RESUME_DIR
+    rv = db.get(ResumeVersion, rv_id)
+    if not rv or not rv.pdf_path or "_cv_" not in Path(rv.pdf_path).name:
+        raise HTTPException(404, "No cover letter for this version")
+    path = RESUME_DIR / Path(rv.pdf_path).name.replace("_cv_", "_letter_")
+    if not path.is_file():
+        raise HTTPException(404, "No cover letter PDF for this version")
+    return FileResponse(path, media_type="application/pdf", filename=path.name)
 
 
 @router.get("/resume-version/{rv_id}")
@@ -278,6 +295,7 @@ def list_job_resumes(job_id: int, db: Session = Depends(get_db)) -> List[Dict[st
             "pdf_path": rv.pdf_path,
             "compiled": bool(rv.pdf_path),
             "generated_at": rv.generated_at.isoformat(),
+            "has_letter": bool(rv.pdf_path and "_cv_" in rv.pdf_path and Path(rv.pdf_path.replace("_cv_", "_letter_")).is_file()),
             "tex_chars": len(rv.tex_content or ""),
         }
         for rv in crud.list_resume_versions(db, job_id=job_id)
@@ -317,6 +335,8 @@ def set_status(job_id: int, payload: StatusUpdate, db: Session = Depends(get_db)
     job = crud.get_job(db, job_id)
     if job is None:
         raise HTTPException(status_code=404, detail="Job not found")
+    if job.status == JobStatus.APPLIED or payload.status == JobStatus.APPLIED:
+        raise HTTPException(409, "Use the manual application history controls.")
     crud.set_job_status(db, job, payload.status)
     db.commit()
     return job_to_dict(job)

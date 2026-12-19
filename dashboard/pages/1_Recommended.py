@@ -21,7 +21,7 @@ inject_theme()
 page_header(
     "recommended",
     cmd="recommended --sort=fit-score --desc",
-    subtitle="Highest-fit first. Open the posting, grab your tailored resume, apply, tick it off.",
+    subtitle="Check the match evidence, generate a CV and record applications you sent yourself.",
 )
 
 # --- Controls --------------------------------------------------------------- #

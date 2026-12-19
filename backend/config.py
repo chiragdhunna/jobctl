@@ -90,11 +90,6 @@ RESUME_MODE: str = (os.getenv("RESUME_MODE") or "auto").strip().lower()
 #   auto  -> patch when the active provider is Ollama, full on Gemini (default).
 RESUME_TAILOR_STRATEGY: str = (os.getenv("RESUME_TAILOR_STRATEGY") or "auto").strip().lower()
 
-LINKEDIN_EMAIL: str = os.getenv("LINKEDIN_EMAIL", "")
-LINKEDIN_PASSWORD: str = os.getenv("LINKEDIN_PASSWORD", "")
-INDEED_EMAIL: str = os.getenv("INDEED_EMAIL", "")
-INDEED_PASSWORD: str = os.getenv("INDEED_PASSWORD", "")
-
 DB_PATH: str = os.getenv("DB_PATH", "./data/jobs.db")
 BROWSER_PROFILE_DIR: str = os.getenv("BROWSER_PROFILE_DIR", "./browser_profiles/default")
 
@@ -115,8 +110,6 @@ AUTOMATION_DRY_RUN = os.getenv("AUTOMATION_DRY_RUN", "").strip().lower() not in 
 # Defaults                                                                     #
 # --------------------------------------------------------------------------- #
 DEFAULT_PLATFORM_TOGGLES: Dict[str, bool] = {
-    "linkedin": False,
-    "indeed": False,
     "ashby": True,
     "greenhouse": True,
     "lever": True,

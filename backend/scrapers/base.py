@@ -7,7 +7,7 @@ Role matching (keyword-based): a job title matches if it contains ANY distinctiv
 keyword drawn from the target roles (case-insensitive, with synonym expansion
 like GenAI -> "generative ai" / "llm"). Generic words such as "developer" /
 "engineer" / "senior" are ignored so they don't match everything. This favours
-recall — the Gemini scorer (Phase 5) provides precision, ranking each match for
+recall — the local evidence matcher ranks each result for
 true fit before anything is queued for application.
 """
 

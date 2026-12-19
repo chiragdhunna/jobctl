@@ -16,6 +16,12 @@ page_header(
 )
 
 try:
+    st.caption("Optional model call. Shares search terms and recent job titles, companies and scores. Review records your choice. Apply any changes in config/keywords.yaml.")
+    if st.button("Suggest additional searches"):
+        with st.spinner("Reviewing recent listings…"):
+            count = api._req("POST", "/agents/suggestions/generate", timeout=api.LLM_TIMEOUT)["count"]
+            if not count:
+                st.info("No new suggestions. Check the provider in Settings if this persists.")
     suggestions = api.list_suggestions(status="pending")
     if not suggestions:
         st.info("No pending suggestions in the review queue. Agents propose additions here after running.")

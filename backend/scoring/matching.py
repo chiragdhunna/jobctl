@@ -91,6 +91,8 @@ class Matcher:
             issues.append("Listing has not been seen on its source in the past two days")
         if not description.strip():
             issues.append("Missing job description")
+        if self.profile.get("preferences", {}).get("remote_ok") is False and mentions("remote", job.location or ""):
+            issues.append("Remote roles disabled in your profile")
         if not location:
             issues.append("Location missing or outside preferences")
         if job.company.casefold() in self.excluded:

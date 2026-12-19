@@ -44,7 +44,7 @@ def start(payload: Options, request: Request):
         if (not request.client or request.client.host not in local or
                 request.url.hostname not in local or request.headers.get("origin")):
             raise HTTPException(403, "Use the local dashboard or a loopback CLI to start live mode.")
-        if not set(payload.platforms).intersection(config.ats_companies()):
+        if not any(config.ats_companies().get(key) for key in payload.platforms):
             raise HTTPException(422, "No selected board has employer configuration.")
     try:
         return worker.start(payload)

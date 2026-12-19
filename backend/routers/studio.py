@@ -81,6 +81,7 @@ def import_suggestions(file: UploadFile = File(...)):
 
 class PacketRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    use_ai: bool = False
     job_id: int | None = Field(None, gt=0)
     title: str = Field("", max_length=250)
     company: str = Field("", max_length=250)
@@ -116,9 +117,9 @@ def packet(payload: PacketRequest, db: Session = Depends(get_db)):
             if job is None:
                 raise HTTPException(404, "Job not found.")
             title, company, description = job.title, job.company, job.description_raw
-            result = packet_for_job(db, job, profile)
+            result = packet_for_job(db, job, profile, use_ai=payload.use_ai)
         else:
-            result = create_packet(description, title, company, profile)
+            result = create_packet(description, title, company, profile, use_ai=payload.use_ai)
     except ValidationError as exc:
         raise HTTPException(422, "Review your profile fields.") from exc
     except ValueError as exc:
@@ -132,5 +133,6 @@ def packet(payload: PacketRequest, db: Session = Depends(get_db)):
         "cover_letter": result["cover_letter"],
         "matched_skills": result["matched_skills"],
         "text": result["text"],
+        "method": result["method"],
         "review_prompt": _review_prompt(profile, title, company, description),
     }

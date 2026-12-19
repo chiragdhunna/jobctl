@@ -27,8 +27,6 @@ score_threshold: 70
 
 # Which platforms are active. Toggle from the dashboard Settings page.
 platforms:
-  linkedin: false
-  indeed: false
   ashby: true
   greenhouse: true
   lever: true
@@ -50,11 +48,7 @@ sources:
 # How often the scheduler runs the full pipeline (minutes).
 run_interval_minutes: 60
 
-# Recruiter/hiring-manager outreach DRAFTS (never sent automatically — you
-# review, copy, and send every message yourself from the Outreach page).
-# Shipped disabled because each job costs 2 LLM calls (minutes each on Ollama);
-# flip to true once you're on Gemini or want drafts generated on schedule.
-# You can always generate per-job on demand from the dashboard regardless.
+# Optional scheduled local outreach templates. Only the dashboard can send.
 outreach:
   enabled: false
   generate_for_status: ["queued", "applied"]   # which job statuses get drafts

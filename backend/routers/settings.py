@@ -72,6 +72,9 @@ def clear_data(payload: ClearDataRequest, db: Session = Depends(get_db)) -> Dict
     Requires confirm == "DELETE". Settings survive unless include_settings.
     Optionally removes the generated PDF files in data/resumes/.
     """
+    from scheduler.runner import worker
+    if worker.status()["running"]:
+        raise HTTPException(409, "Stop the worker before clearing application history.")
     if payload.confirm != "DELETE":
         raise HTTPException(
             status_code=400, detail='Confirmation required: pass {"confirm": "DELETE"}.'

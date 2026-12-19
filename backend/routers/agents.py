@@ -58,6 +58,12 @@ def list_run_steps(run_id: int, db: Session = Depends(get_db)) -> List[Dict[str,
     return out
 
 
+@router.post("/suggestions/generate")
+def suggest(db: Session = Depends(get_db)):
+    from backend.agents.discovery_agent import run_discovery_suggestions
+    return {"count": len(run_discovery_suggestions(db))}
+
+
 @router.get("/suggestions")
 def list_suggestions(status: Optional[str] = None, db: Session = Depends(get_db)) -> List[Dict[str, Any]]:
     query = db.query(Suggestion)
