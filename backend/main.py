@@ -8,7 +8,9 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, FileResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
+from pathlib import Path
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 import logging
@@ -54,12 +56,42 @@ app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1
 
 @app.middleware("http")
 async def local_requests(request: Request, call_next):
-    # The dashboard calls the API server-to-server. Block cross-site browser writes.
+    # The browser UI and API share an origin. Do not accept cross-site writes.
     if request.method != "GET" and request.headers.get("origin") and request.headers.get("origin") != str(request.base_url).rstrip("/"):
         return JSONResponse({"detail": "Cross-site request denied"}, status_code=403)
     response = await call_next(request)
     response.headers["Cache-Control"] = "no-store"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Referrer-Policy"] = "no-referrer"
     return response
+
+
+DASHBOARD = Path(__file__).resolve().parents[1] / "dashboard"
+app.mount("/assets", StaticFiles(directory=DASHBOARD / "static"), name="assets")
+
+
+@app.get("/", include_in_schema=False)
+def dashboard():
+    return FileResponse(DASHBOARD / "index.html", headers={
+        "Content-Security-Policy": "default-src 'self'; object-src 'none'; base-uri 'none'; "
+                                   "frame-ancestors 'none'; form-action 'self'"
+    })
+
+
+@app.get("/CV_Studio", include_in_schema=False)
+@app.get("/Board_Profiles", include_in_schema=False)
+@app.get("/Recommended", include_in_schema=False)
+@app.get("/Applied", include_in_schema=False)
+@app.get("/Agent_Activity", include_in_schema=False)
+@app.get("/Suggestions", include_in_schema=False)
+@app.get("/Settings", include_in_schema=False)
+@app.get("/Resume_Versions", include_in_schema=False)
+@app.get("/Outreach", include_in_schema=False)
+def old_bookmark(request: Request):
+    section = {"/CV_Studio": "cv", "/Board_Profiles": "cv", "/Applied": "applications",
+               "/Settings": "settings"}.get(request.url.path, "jobs")
+    return RedirectResponse("/#" + section)
 
 
 app.include_router(studio.router)

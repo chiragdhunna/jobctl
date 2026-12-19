@@ -15,10 +15,8 @@ reportlab>=4.2,<5
 pypdf>=5,<7
 psutil>=5.9,<8
 
-# Local dashboard and browser
+# Browser automation and dashboard tests
 playwright>=1.44,<2
-streamlit>=1.50,<2
-pandas>=2.2,<3
 
 # Optional Gmail connection and OS credential storage
 google-auth-oauthlib>=1.2,<2

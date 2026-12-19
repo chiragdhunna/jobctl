@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Jobs · jobctl</title>
+  <link rel="icon" href="/assets/mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/assets/style.css">
+  <script type="module" src="/assets/app.js"></script>
+</head>
+<body>
+  <header><div class="shell bar">
+    <a class="brand" href="#jobs" aria-label="jobctl home"><img src="/assets/mark.svg" alt="" width="32" height="32">jobctl</a>
+    <nav aria-label="Main">
+      <a href="#jobs">Jobs</a><a href="#applications">Applications</a><a href="#cv">My CV</a>
+    </nav>
+    <button id="settings" aria-label="Settings" title="Settings" class="icon">
+      <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 6h6m4 0h8M3 18h10m4 0h4M3 12h2m4 0h12"/><circle cx="11" cy="6" r="2"/><circle cx="7" cy="12" r="2"/><circle cx="15" cy="18" r="2"/></svg>
+    </button>
+  </div></header>
+  <main class="shell">
+    <div id="offline" role="alert" hidden>Connection lost. Check that jobctl is running. Current activity is unknown.</div>
+    <section id="activity" aria-label="Search status"></section>
+    <section id="jobs" hidden>
+      <div class="row heading">
+        <div><h1>Jobs</h1><p id="job-summary"></p></div>
+        <button id="add">＋ Add job</button>
+      </div>
+      <div class="filters">
+        <select id="scope" aria-label="Job list">
+          <option value="matches">Best matches</option>
+          <option value="open">All open jobs</option>
+          <option value="skipped">Skipped</option>
+        </select>
+        <select id="age" aria-label="Filter by posting date"></select>
+        <input type="search" id="search" maxlength="200" placeholder="Search by role or company" aria-label="Search by role or company">
+      </div>
+      <div id="results" class="stack" aria-live="polite"></div>
+      <div id="pages" class="actions"></div>
+    </section>
+    <section id="applications" hidden></section>
+    <section id="cv" hidden></section>
+    <noscript>Enable JavaScript to use the local dashboard.</noscript>
+  </main>
+  <dialog aria-labelledby="dialog-title">
+    <div class="row dialog-top">
+      <h2 id="dialog-title"></h2><button class="icon" id="close" aria-label="Close">×</button>
+    </div>
+    <div id="content"></div>
+    <div id="notice" role="status" hidden></div>
+  </dialog>
+  <div id="toast" role="status" hidden></div>
+</body>
+</html>

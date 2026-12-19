@@ -238,7 +238,7 @@ def create_packet(description: str, title: str = "", company: str = "", profile:
     """Render verified material. Optional AI may rank existing facts by ID only."""
     profile = profile if profile is not None else load_profile()
     if profile.get("verified") is not True:
-        raise ValueError("Review and confirm your facts in CV Studio first.")
+        raise ValueError("Review and confirm your facts in My CV first.")
     if not (description or "").strip():
         raise ValueError("Provide the job description to tailor the CV.")
     facts = resume_facts(profile)

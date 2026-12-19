@@ -178,38 +178,6 @@ def test_email_header_injection_rejected():
         gmail.encode_message("me@test.org", "a@test.org", "Hello\nBcc: b@test.org", "Test")
 
 
-def test_dashboard_drafts_without_network(client, monkeypatch):
-    from pathlib import Path
-
-    from streamlit.testing.v1 import AppTest
-
-    local, _ = client
-    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "dashboard"))
-    import api_client
-
-    def request(method, path, timeout=30, **kwargs):
-        if path == "/settings/llm-status":
-            return {"active_provider": "test"}
-        if path == "/outreach/gmail/status":
-            return {"connected": True, "sender": "alex@example.org", "allow_send": True}
-        response = local.request(method, path, **kwargs)
-        response.raise_for_status()
-        return response.json()
-
-    monkeypatch.setattr(api_client, "_req", request)
-    monkeypatch.setattr(profile_kit, "public_facts", lambda: FACTS)
-    app = AppTest.from_file("dashboard/pages/5_Outreach.py").run()
-    assert not app.exception
-    next(button for button in app.button if button.label == "Prepare drafts").click().run()
-    assert not app.exception
-    assert len(app.tabs) == 3
-    assert next(button for button in app.button if button.label == "Send this email now").disabled
-    boards = AppTest.from_file("dashboard/pages/9_Board_Profiles.py").run()
-    assert not boards.exception
-    boards.button[0].click().run()
-    assert not boards.exception and len(boards.tabs) == 1
-
-
 def test_template_persists_for_future_jobs_and_rejects_bad_fields(client):
     local, _ = client
     route = "/outreach/templates/default"

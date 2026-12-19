@@ -1,22 +1,188 @@
-"""Exercise dashboard button paths without starting services or submitting forms."""
-from pathlib import Path
-from streamlit.testing.v1 import AppTest
+"""Use the real HTTP and browser interfaces with an isolated DB and synthetic profile."""
+import datetime as dt
+import json
+import socket
+import threading
+import time
+from unittest.mock import Mock
+
+import pytest
+import uvicorn
+from fastapi.testclient import TestClient
+from playwright.sync_api import Error, expect, sync_playwright
+from pypdf import PdfReader
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
+
+from backend import config, profile
+from backend.db.models import Base, Job, utcnow
+from backend.db.session import get_db
+from backend.main import app
+from backend.outreach import gmail
+from backend.resume_tailor import studio
+from scheduler import runner
 
 
-def test_recommended_expands_and_builds(monkeypatch):
-    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "dashboard"))
-    import api_client as api
+def test_dashboard_origin_boundaries_and_bookmarks(monkeypatch):
+    monkeypatch.setattr(gmail, "status", lambda: {"connected": False})
+    client = TestClient(app, base_url="http://127.0.0.1:8501", client=("127.0.0.1", 5000))
+    assert client.get("/CV_Studio", follow_redirects=False).headers["location"] == "/#cv"
+    assert "frame-ancestors 'none'" in client.get("/").headers["content-security-policy"]
+    other = {"Origin": "https://other.invalid"}
+    local = {"Origin": str(client.base_url).rstrip("/")}
+    assert client.get("/outreach/gmail/status", headers=local).status_code == 200
+    assert client.get("/outreach/gmail/status", headers=other).status_code == 403
+    assert client.post("/worker/start", json={"mode": "live"}, headers=other).status_code == 403
+    monkeypatch.setattr(config, "ats_companies", lambda: {"lever": ["example"]})
+    monkeypatch.setattr(runner.worker, "start", lambda opts: {"mode": opts.mode})
+    assert client.post("/worker/start", json={"mode": "live"}, headers=local).json()["mode"] == "live"
 
-    monkeypatch.setattr(api, "llm_status", lambda: {"active_provider": "local"})
-    monkeypatch.setattr(api, "get_recommended", lambda **kwargs: [{
-        "id": 88, "title": "Test", "company": "Example", "source": "manual", "location": "India",
-        "fit_score": 85, "url": "https://example.org", "status": "queued", "score_details": {"gaps": ["SQL"]},
-    }])
-    monkeypatch.setattr(api, "get_job", lambda _: {"description_raw": "Test role details"})
-    monkeypatch.setattr(api, "_req", lambda *a, **kw: {"resume_version_id": 2, "cover_letter": "Sample letter"})
-    page = AppTest.from_file("dashboard/pages/1_Recommended.py").run()
-    assert not page.exception
-    next(b for b in page.button if b.label == "Show JD").click().run()
-    assert not page.exception and page.text[0].value == "Test role details"
-    next(b for b in page.button if b.label == "Tailor CV").click().run()
-    assert not page.exception and page.text[0].value == "Sample letter"
+
+@pytest.fixture(scope="module")
+def browser():
+    with sync_playwright() as pw:
+        try:
+            chromium = pw.chromium.launch()
+        except Error as exc:
+            if "Executable doesn't exist" in str(exc):
+                pytest.skip("Install Chromium with python -m playwright install chromium")
+            raise
+        yield chromium
+        chromium.close()
+
+
+@pytest.fixture
+def page(browser, tmp_path, monkeypatch):
+    monkeypatch.setattr(profile, "PROFILE_PATH", tmp_path / "user.json")
+    monkeypatch.setattr(studio, "RESUME_DIR", tmp_path / "files")
+    monkeypatch.setattr(config, "AUTOMATION_DRY_RUN", False)
+    monkeypatch.setattr(config, "ats_companies", lambda: {"greenhouse": ["sample"]})
+    monkeypatch.setattr(gmail, "status", lambda: {"connected": True, "sender": "me@example.org", "allow_send": True})
+    monkeypatch.setattr(gmail, "access_token", Mock(side_effect=AssertionError("No Gmail access")))
+    monkeypatch.setattr(runner.worker, "start", Mock(side_effect=AssertionError("No real worker")))
+    profile.save_profile(profile.Profile(
+        name="Alex Example", email="me@example.org", verified=True,
+        skills={"Languages": ["Python", "C++", "FastAPI"]}, summary="Developer & maintainer",
+        experience=[{"title": "Engineer", "company": "ABC", "highlights": ["Built Python tools."]}],
+        projects=[{"name": "App", "tech": ["Python"], "description": "Python project"}],
+        links={"github": "https://github.com/sample"}, education=[{"institution": "ABC", "degree": "BSc"}],
+        answers={"Can you travel?": "Occasionally"}, certifications=["Dev"],
+        preferences={"remote_ok": False, "expected_salary_lpa": 4.5}
+    ))
+    engine = create_engine(f"sqlite:///{tmp_path / 'ui.db'}", connect_args={"check_same_thread": False})
+    Base.metadata.create_all(engine)
+    with Session(engine) as db:
+        for i in range(23):
+            db.add(Job(source="greenhouse", title="Python Developer", company=f"Team {i}",
+                       location="Bengaluru", url=f"https://example.org/{i}", fit_score=95-i,
+                       status="queued" if i==0 else "scored", posted_at=utcnow()-dt.timedelta(days=20),
+                       description_raw="Python FastAPI job. jobs@example.org. <script>test</script>",
+                       score_details_json=json.dumps({"matched_skills": ["Python", "FastAPI"]})))
+        db.commit()
+
+    def sessions():
+        with Session(engine, expire_on_commit=False) as session:
+            yield session
+
+    monkeypatch.setitem(app.dependency_overrides, get_db, sessions)
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        url = f"http://127.0.0.1:{sock.getsockname()[1]}"
+        server = uvicorn.Server(uvicorn.Config(app, lifespan="off", log_level="error", ws="none"))
+        thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
+        thread.start()
+        tab = browser.new_page(viewport={"width": 390, "height": 844})
+        errors = []
+        tab.on("pageerror", lambda error: errors.append(str(error)))
+        try:
+            for _ in range(100):
+                if server.started:
+                    break
+                time.sleep(0.03)
+            assert server.started
+            tab.goto(url)
+            expect(tab.locator(".job")).to_have_count(1)
+            expect(tab.locator("#offline")).to_be_hidden()
+            yield tab
+            assert not errors
+        finally:
+            tab.close()
+            server.should_exit = True
+            thread.join(5)
+            engine.dispose()
+
+
+def test_jobs_filters_and_review(page):
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    expect(page.locator("#job-summary")).to_contain_text("0 posted in the last 7 days")
+    page.select_option("#age", "168")
+    page.click("#reset")
+    page.select_option("#scope", "open")
+    expect(page.locator(".job")).to_have_count(20)
+    page.click("#next")
+    expect(page.locator(".job")).to_have_count(3)
+    page.fill("#search", "Team 0")
+    expect(page.locator(".job")).to_have_count(1)
+    page.click(".job")
+    page.get_by_text("Job description", exact=True).click()
+    expect(page.locator("dialog .pre")).to_contain_text("<script>test</script>")
+    page.click("#build")
+    with page.expect_download() as download:
+        page.locator("#packet a").first.click()
+    assert len(PdfReader(download.value.path()).pages) == 1
+    page.click("#manual")
+    expect(page.locator("dialog")).to_be_hidden()
+    page.click('nav a[href="#applications"]')
+    expect(page.locator("#applications")).to_contain_text("1 recorded")
+    page.once("dialog", lambda dialog: dialog.accept())
+    page.click("[data-undo]")
+    expect(page.locator("#applications")).to_contain_text("No applications yet")
+
+
+def test_drafts_and_profiles(page):
+    page.click(".job")
+    page.click("#reach")
+    page.click("#draft")
+    expect(page.locator("#channel option")).to_have_count(3)
+    page.fill("#body", "My reviewed message")
+    page.click("#save")
+    expect(page.locator("#notice")).to_have_text("Draft updated.")
+    page.click("#gmail")
+    page.once("dialog", lambda dialog: dialog.dismiss())
+    page.click('[data-confirm="SEND EMAIL"]')
+    expect(page.locator("#body")).to_have_value("My reviewed message")
+    page.click("#close")
+    page.click('nav a[href="#cv"]')
+    page.click("#profiles")
+    page.click("#boards button")
+    expect(page.locator("#copy")).to_contain_text("Post draft")
+
+
+def test_profile_round_trip_and_confirmation(page):
+    original = profile.load_profile()
+    page.goto(page.url + "CV_Studio")
+    page.click("#edit")
+    page.locator("#profile button[type=submit], #profile > button.primary").click()
+    expect(page.locator("dialog")).to_be_hidden()
+    assert profile.load_profile() == original
+    page.click("#edit")
+    page.get_by_text("Contact and summary").click()
+    page.fill("#summary", "Updated profile")
+    expect(page.locator("#verified")).not_to_be_checked()
+    page.check("#verified")
+    page.click("#profile > button.primary")
+    expect(page.locator("dialog")).to_be_hidden()
+    assert profile.load_profile() == dict(original, summary="Updated profile")
+
+
+def test_live_mode_requires_consent_and_resets_on_changes(page):
+    page.click("#run")
+    expect(page.locator("#mode")).to_have_value("discover")
+    page.select_option("#mode", "live")
+    expect(page.locator("#begin")).to_be_disabled()
+    page.check("#approve")
+    expect(page.locator("#begin")).to_be_enabled()
+    page.select_option("#window", "720")
+    expect(page.locator("#begin")).to_be_disabled()
+    page.select_option("#mode", "preview")
+    expect(page.locator("#approve")).not_to_be_checked()

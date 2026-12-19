@@ -2,59 +2,38 @@
 import argparse
 import os
 from pathlib import Path
-import subprocess
+import socket
+from contextlib import ExitStack
 import sys
-import time
 
 import requests
 
 ROOT = Path(__file__).resolve().parent
-API = "http://127.0.0.1:8000"
+API_PORT = int(os.getenv("BACKEND_PORT", "8000"))
+UI_PORT = int(os.getenv("DASHBOARD_PORT", "8501"))
+API = f"http://127.0.0.1:{API_PORT}"
 
 
 def launch():
+    """One event loop and one coordinator, also reachable on the original API port."""
+    import uvicorn
+
     os.chdir(ROOT)
-    env = dict(os.environ, BACKEND_URL=API)
-    commands = [
-        ["uvicorn", "backend.main:app", "--host", "127.0.0.1", "--port", "8000"],
-        ["streamlit", "run", "dashboard/app.py", "--server.address", "127.0.0.1",
-         "--server.port", "8501", "--browser.gatherUsageStats", "false"],
-    ]
-    children = []
-    try:
-        for args in commands:
-            proc = subprocess.Popen([sys.executable, "-m", *args], env=env)
-            children.append(proc)
-            if args[0] == "uvicorn":
-                for _ in range(80):
-                    if proc.poll() is not None:
-                        raise SystemExit("API could not start. Check port 8000.")
-                    try:
-                        if requests.get(API + "/health", timeout=0.4).ok:
-                            break
-                    except requests.RequestException:
-                        pass
-                    time.sleep(0.25)
-                else:
-                    raise SystemExit("API startup timed out.")
-        print("Dashboard at http://127.0.0.1:8501 · Ctrl+C to quit", flush=True)
-        while all(child.poll() is None for child in children):
-            time.sleep(1)
-    except KeyboardInterrupt:
-        pass
-    finally:
-        if len(children) == 2 and children[0].poll() is None:
+    with ExitStack() as stack:
+        sockets = []
+        for port in dict.fromkeys((UI_PORT, API_PORT)):
+            listener = stack.enter_context(socket.socket())
             try:
-                requests.post(API + "/worker/stop", timeout=2)
-            except requests.RequestException:
-                pass
-        for child in reversed(children):
-            if child.poll() is None:
-                child.terminate()
-            try:
-                child.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                child.kill()
+                listener.bind(("127.0.0.1", port))
+            except OSError as exc:
+                raise SystemExit(f"Could not start jobctl on port {port}: {exc}") from exc
+            sockets.append(listener)
+        print(f"Dashboard at http://127.0.0.1:{UI_PORT} - Ctrl+C to quit", flush=True)
+        config = uvicorn.Config("backend.main:app", proxy_headers=False, access_log=False)
+        try:
+            uvicorn.Server(config).run(sockets=sockets)
+        except KeyboardInterrupt:
+            pass
 
 
 if __name__ == "__main__":

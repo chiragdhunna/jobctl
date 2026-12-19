@@ -52,7 +52,7 @@ def validate_start(options):
         if not options.platforms:
             raise ValueError("Select at least one supported portal.")
     if options.mode != "discover" and not load_profile().get("verified"):
-        raise ValueError("Confirm your details in CV Studio before preparing applications.")
+        raise ValueError("Confirm your details in My CV before preparing applications.")
 
 
 def cycle_lock():
@@ -280,7 +280,7 @@ class Worker:
                 return
             except Exception as exc:
                 logger.exception("Worker stopped after %s", type(exc).__name__)
-                self._progress("failed", {"error": type(exc).__name__, "message": "Review Agent Activity and restart."})
+                self._progress("failed", {"error": type(exc).__name__, "message": "Check the server log and restart."})
                 return
         self._progress("stopped" if self.cancel.is_set() else "finished", {})
 

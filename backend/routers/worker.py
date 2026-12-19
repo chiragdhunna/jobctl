@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from automation.ats_apply import PORTALS
 from backend import config
 from backend.db import crud
-from backend.db.models import Job
+from backend.db.models import Job, JobStatus, utcnow
 from backend.db.session import get_db
 from backend.profile import load_profile
 from backend.routers.settings import effective_settings
@@ -28,7 +28,13 @@ def overview(db: Session = Depends(get_db)):
     settings = effective_settings(db)
     companies = config.ats_companies()
     counts = dict(db.execute(select(Job.status, func.count(Job.id)).group_by(Job.status)).all())
+    now = utcnow()
+    recent = db.scalar(select(func.count()).select_from(Job).where(
+        Job.status == JobStatus.QUEUED, Job.fit_score >= settings["score_threshold"],
+        Job.posted_at.between(now - dt.timedelta(days=7), now),
+    ))
     return {
+        "recent_matches": recent,
         **worker.status(), "counts": counts, "threshold": settings["score_threshold"],
         "interval": settings["run_interval_minutes"], "cap": Options().cap,
         "verified": load_profile()["verified"], "roles": config.target_roles(),
@@ -43,7 +49,8 @@ def start(payload: Options, request: Request):
     if payload.mode == "live":
         local = ("127.0.0.1", "localhost", "::1")
         if (not request.client or request.client.host not in local or
-                request.url.hostname not in local or request.headers.get("origin")):
+                request.url.hostname not in local or
+                request.headers.get("origin") not in (None, str(request.base_url).rstrip("/"))):
             raise HTTPException(403, "Use the local dashboard or a loopback CLI to start live mode.")
         if not any(config.ats_companies().get(key) for key in payload.platforms):
             raise HTTPException(422, "No selected board has employer configuration.")

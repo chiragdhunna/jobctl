@@ -131,10 +131,10 @@ def prepare_profiles(payload: ProfileRequest) -> dict:
 
 
 def _local_only(request: Request):
-    # Only Streamlit's server-to-server loopback calls or a local CLI may use Gmail.
+    # Only the same-origin local dashboard or loopback CLI may use Gmail.
     local = {"127.0.0.1", "::1", "localhost"}
     if (not request.client or request.client.host not in local or request.url.hostname not in local
-            or request.headers.get("origin")):
+            or request.headers.get("origin") not in (None, str(request.base_url).rstrip("/"))):
         raise HTTPException(403, "Use the dashboard with the local backend on localhost.")
 
 

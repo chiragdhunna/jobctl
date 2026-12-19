@@ -13,7 +13,7 @@ import json
 
 from sqlalchemy import or_, select
 from sqlalchemy.orm import defer
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from fastapi.responses import FileResponse
@@ -108,6 +108,8 @@ def recommended_jobs(
     max_age_hours: int = Query(0, ge=0, le=87600),
     include_undated: bool = Query(True),
     search: str = Query("", max_length=200),
+    scope: Literal["matches", "open", "skipped"] | None = None,
+    offset: int = Query(0, ge=0),
     include_done: bool = Query(default=False, description="Include applied/skipped jobs"),
     source: Optional[str] = Query(default=None),
     limit: int = Query(default=100, ge=1, le=1000),
@@ -127,7 +129,13 @@ def recommended_jobs(
     if search.strip():
         stmt = stmt.where(or_(Job.title.icontains(search.strip(), autoescape=True),
                               Job.company.icontains(search.strip(), autoescape=True)))
-    if not include_done:
+    if scope == "matches":
+        stmt = stmt.where(Job.status == JobStatus.QUEUED, Job.fit_score >= threshold)
+    elif scope == "open":
+        stmt = stmt.where(Job.status.in_([JobStatus.QUEUED, JobStatus.SCORED]))
+    elif scope == "skipped":
+        stmt = stmt.where(Job.status == JobStatus.SKIPPED)
+    elif not include_done:
         stmt = stmt.where(~Job.status.in_([JobStatus.APPLIED, JobStatus.SKIPPED, JobStatus.FAILED]))
     if min_score is not None:
         stmt = stmt.where(Job.fit_score >= min_score)
@@ -136,7 +144,7 @@ def recommended_jobs(
     if max_age_hours:
         dates &= Job.posted_at >= now - dt.timedelta(hours=max_age_hours)
     stmt = stmt.where(or_(dates, Job.posted_at.is_(None)) if include_undated else dates)
-    stmt = stmt.order_by(Job.fit_score.desc(), Job.posted_at.desc(), Job.id.desc()).limit(limit)
+    stmt = stmt.order_by(Job.fit_score.desc(), Job.posted_at.desc(), Job.id.desc()).offset(offset).limit(limit)
     out = []
     for j, rv in db.execute(stmt):
         row = job_to_dict(j)
@@ -160,7 +168,7 @@ def mark_applied(
     if job is None:
         raise HTTPException(status_code=404, detail="Job not found")
     if any(a.status == "pending_review" for a in job.applications):
-        raise HTTPException(409, "Resolve the pending attempt on the Applied page.")
+        raise HTTPException(409, "Resolve the pending attempt in Applications.")
     if any(a.status == "submitted" for a in job.applications):
         return job_to_dict(job)
     payload = payload or MarkAppliedRequest()
@@ -338,7 +346,7 @@ def set_status(job_id: int, payload: StatusUpdate, db: Session = Depends(get_db)
     if job is None:
         raise HTTPException(status_code=404, detail="Job not found")
     if job.status == JobStatus.NEEDS_REVIEW and any(a.status == "pending_review" for a in job.applications):
-        raise HTTPException(409, "Resolve the pending attempt on the Applied page.")
+        raise HTTPException(409, "Resolve the pending attempt in Applications.")
     if job.status == JobStatus.APPLIED or payload.status == JobStatus.APPLIED:
         raise HTTPException(409, "Use the manual application history controls.")
     crud.set_job_status(db, job, payload.status)

@@ -177,7 +177,7 @@ def run(action: str, tenant: str | None) -> None:
         raise Stop("Use an interactive terminal with browser debugging disabled.")
     profile = load_profile()
     if not profile.get("verified") or not profile.get("email"):
-        raise Stop("Verify your profile and email in CV Studio first.")
+        raise Stop("Verify your profile and email in My CV first.")
     url = allowed[tenant]
     print(f"Workday {action} for {profile['email']} at {url}")
     if input(f"Type {action.upper()} to open this employer site. ") != action.upper():

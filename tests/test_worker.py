@@ -187,13 +187,6 @@ def test_offline_form_submission(tmp_path, monkeypatch, source, required, cancel
             browser.close()
 
 
-def test_all_dashboard_scripts_compile():
-    from pathlib import Path
-    root = Path(__file__).resolve().parents[1]
-    for path in (root / "dashboard").rglob("*.py"):
-        compile(path.read_bytes(), str(path), "exec")
-
-
 @pytest.mark.parametrize("phrase", [
     "6+ years of software development experience",
     "3–5 years of hands-on software engineering experience",
