@@ -11,7 +11,7 @@ import json
 from typing import Any, Iterable, Sequence
 
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from backend.db.models import (
     Application,
@@ -43,6 +43,12 @@ def upsert_job(db: Session, *, source: str, external_id: str | None, **fields: A
         existing = db.scalar(select(Job).where(Job.url == fields["url"]))
 
     if existing is not None:
+        if existing.posted_at is None and fields.get("posted_at"):
+            existing.posted_at = fields["posted_at"]
+        if not existing.description_raw and fields.get("description_raw"):
+            existing.description_raw = fields["description_raw"]
+            if existing.status == JobStatus.SCORED:
+                existing.status = JobStatus.NEW
         return existing, False
 
     job = Job(source=source, external_id=external_id, **fields)
@@ -150,7 +156,7 @@ def create_application(
 
 
 def list_applications(db: Session) -> list[Application]:
-    return list(db.scalars(select(Application).order_by(Application.submitted_at.desc())).all())
+    return list(db.scalars(select(Application).options(joinedload(Application.job)).order_by(Application.submitted_at.desc())).all())
 
 
 # --------------------------------------------------------------------------- #

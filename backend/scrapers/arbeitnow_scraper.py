@@ -48,7 +48,7 @@ class ArbeitnowScraper(WebScraper):
                 if visa:
                     desc = "[This posting offers VISA SPONSORSHIP]\n\n" + desc
                 out.append(ScrapedJob(
-                    source=self.source, external_id=j.get("slug"), title=title,
+                    source=self.source, posted_at=j.get("created_at"), external_id=j.get("slug"), title=title,
                     company=company, url=j.get("url") or "", location=loc_display,
                     description_raw=desc,
                 ))

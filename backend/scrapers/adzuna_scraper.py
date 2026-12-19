@@ -36,6 +36,8 @@ class AdzunaScraper(WebScraper):
         seen = set()
         for cc in self._countries():
             for role in (self.roles or [""]):
+                if self.stopped():
+                    return out
                 data = get_json(self.URL.format(cc=cc), {
                     "app_id": config.ADZUNA_APP_ID, "app_key": config.ADZUNA_APP_KEY,
                     "what": role, "results_per_page": 25,
@@ -56,7 +58,7 @@ class AdzunaScraper(WebScraper):
                     if smax:
                         salary = f"{int(smin or 0):,} - {int(smax):,}"
                     out.append(ScrapedJob(
-                        source=self.source, external_id=jid, title=title, company=company,
+                        source=self.source, posted_at=j.get("created"), external_id=jid, title=title, company=company,
                         url=j.get("redirect_url") or "",
                         location=(j.get("location") or {}).get("display_name"),
                         description_raw=j.get("description"), salary_range=salary,

@@ -13,7 +13,9 @@ true fit before anything is queued for application.
 
 from __future__ import annotations
 
+import datetime as dt
 import html
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import logging
 import re
 from abc import ABC, abstractmethod
@@ -53,6 +55,33 @@ class ScrapedJob:
     location: Optional[str] = None
     description_raw: Optional[str] = None
     salary_range: Optional[str] = None
+    posted_at: object = None
+
+
+def posting_time(value, now=None):
+    """Normalize publisher timestamps to UTC. Unknown/ambiguous ages stay unknown."""
+    now = now or dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
+    if not value:
+        return None
+    text = str(value).strip().lower()
+    if text in ("today", "posted today", "posted just now"):
+        return now
+    if text in ("yesterday", "posted yesterday"):
+        return now - dt.timedelta(days=1)
+    try:
+        match = re.fullmatch(r"(?:posted )?(\d+) (minute|hour|day|week)s? ago", text)
+        if match:
+            return now - dt.timedelta(**{match[2] + "s": int(match[1])})
+        if text.isdigit():
+            number = int(text)
+            parsed = dt.datetime.fromtimestamp(number / (1000 if number > 10**11 else 1), dt.timezone.utc)
+        else:
+            parsed = dt.datetime.fromisoformat(str(value).strip().replace("Z", "+00:00"))
+        if parsed.tzinfo is not None:
+            parsed = parsed.astimezone(dt.timezone.utc).replace(tzinfo=None)
+        return parsed if parsed.year >= 2000 else None
+    except (ValueError, OverflowError, OSError):
+        return None
 
 
 def strip_html(raw: Optional[str]) -> Optional[str]:
@@ -90,13 +119,15 @@ def title_matches_roles(title: str, roles: Sequence[str]) -> bool:
     if not roles:
         return True
     t = (title or "").lower()
-    return any(phrase in t for phrase in role_keywords(roles))
+    return any(re.search(r"(?<!\w)" + re.escape(phrase) + r"(?!\w)", t)
+               for phrase in role_keywords(roles))
 
 
 class BaseScraper(ABC):
     """All scrapers implement ``scrape() -> list[ScrapedJob]``."""
 
     source: str = "base"
+    stopped = staticmethod(lambda: False)
 
     @abstractmethod
     def scrape(self) -> List[ScrapedJob]:  # pragma: no cover - interface
@@ -117,8 +148,39 @@ def persist_scraped_jobs(db: Session, jobs: Sequence[ScrapedJob]) -> Tuple[int, 
             url=sj.url,
             description_raw=sj.description_raw,
             salary_range=sj.salary_range,
+            posted_at=posting_time(sj.posted_at),
         )
         if was_created:
             created += 1
     db.commit()
     return created, len(jobs)
+
+
+def collect_sources(db, scrapers, toggles, stopped=lambda: False, progress=None):
+    """Concurrent HTTP reads, single-threaded writes on the caller's session."""
+    summary = {}
+    with ThreadPoolExecutor(max_workers=3, thread_name_prefix="jobctl-source") as pool:
+        futures = {}
+        for scraper in scrapers:
+            if not toggles.get(scraper.source, True):
+                summary[scraper.source] = {"skipped": "disabled"}
+                continue
+            scraper.stopped = stopped
+            futures[pool.submit(scraper.scrape)] = scraper.source
+        for future in as_completed(futures):
+            if stopped():
+                for other in futures:
+                    other.cancel()
+                break
+            name = futures[future]
+            try:
+                jobs = future.result()
+                created, seen = persist_scraped_jobs(db, jobs)
+                summary[name] = {"found": seen, "new": created}
+            except Exception as exc:
+                db.rollback()
+                logger.warning("%s failed (%s)", name, type(exc).__name__)
+                summary[name] = {"error": type(exc).__name__}
+            if progress:
+                progress(name, summary[name])
+    return summary

@@ -37,7 +37,7 @@ class RemotiveScraper(WebScraper):
                 if company.lower() in self.exclude or not location_ok(location, self.locations):
                     continue
                 out.append(ScrapedJob(
-                    source=self.source, external_id=jid, title=title, company=company,
+                    source=self.source, posted_at=j.get("publication_date"), external_id=jid, title=title, company=company,
                     url=j.get("url") or "", location=location,
                     description_raw=strip_html(j.get("description")),
                     salary_range=(j.get("salary") or None),

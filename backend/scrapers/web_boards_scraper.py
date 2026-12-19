@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 from backend import config
 from backend.scrapers.adzuna_scraper import AdzunaScraper
 from backend.scrapers.arbeitnow_scraper import ArbeitnowScraper
-from backend.scrapers.base import BaseScraper, persist_scraped_jobs
+from backend.scrapers.base import collect_sources
 from backend.scrapers.jobicy_scraper import JobicyScraper
 from backend.scrapers.remoteok_scraper import RemoteOKScraper
 from backend.scrapers.remotive_scraper import RemotiveScraper
@@ -47,6 +47,7 @@ WEB_SCRAPER_CLASSES = [
 def run_web_scrape(
     db: Session,
     source_toggles: Optional[Dict[str, bool]] = None,
+    *, stopped=lambda: False, progress=None,
 ) -> Dict[str, Dict]:
     """Scrape the enabled web-wide boards. Gated per-source by `source_toggles`.
 
@@ -57,19 +58,5 @@ def run_web_scrape(
     locations = config.target_locations()
     exclude = config.exclude_companies()
 
-    summary: Dict[str, Dict] = {}
-    for cls in WEB_SCRAPER_CLASSES:
-        name = cls.source
-        if not toggles.get(name, True):
-            summary[name] = {"skipped": "source disabled"}
-            continue
-        scraper: BaseScraper = cls(roles, locations, exclude)
-        try:
-            jobs = scraper.scrape()
-        except Exception as exc:  # noqa: BLE001 — one source must not break the run
-            logger.exception("[%s] scrape failed", name)
-            summary[name] = {"error": str(exc)}
-            continue
-        created, seen = persist_scraped_jobs(db, jobs)
-        summary[name] = {"found": seen, "new": created}
-    return summary
+    scrapers = [cls(roles, locations, exclude) for cls in WEB_SCRAPER_CLASSES]
+    return collect_sources(db, scrapers, toggles, stopped, progress)

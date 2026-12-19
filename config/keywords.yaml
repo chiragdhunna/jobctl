@@ -2,6 +2,8 @@
 # platform toggles, and run_interval_minutes are editable from the dashboard
 # Settings page and persisted to the SQLite `settings` table.
 
+# Derive searches from your resume. Set false to search only these fallback titles.
+use_resume_roles: true
 target_roles:
   - "Python Backend Developer"
   - "GenAI Engineer"
@@ -22,8 +24,9 @@ score_threshold: 70
 
 # Which platforms are active. Toggle from the dashboard Settings page.
 platforms:
-  linkedin: true
-  indeed: true
+  linkedin: false
+  indeed: false
+  ashby: true
   greenhouse: true
   lever: true
   workday: true

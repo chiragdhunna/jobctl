@@ -47,7 +47,7 @@ class JobicyScraper(WebScraper):
             if company.lower() in self.exclude or not location_ok(location, self.locations):
                 continue
             out.append(ScrapedJob(
-                source=self.source,
+                source=self.source, posted_at=j.get("pubDate"),
                 external_id=jid,
                 title=title,
                 company=company,

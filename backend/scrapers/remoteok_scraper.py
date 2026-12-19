@@ -38,7 +38,7 @@ class RemoteOKScraper(WebScraper):
             if smax:
                 salary = f"${int(smin):,} - ${int(smax):,}" if smin else f"up to ${int(smax):,}"
             out.append(ScrapedJob(
-                source=self.source, external_id=str(j.get("id")), title=title,
+                source=self.source, posted_at=j.get("date"), external_id=str(j.get("id")), title=title,
                 company=company, url=j.get("url") or j.get("apply_url") or "",
                 location=location or "Remote",
                 description_raw=strip_html(j.get("description")), salary_range=salary,

@@ -33,7 +33,7 @@ _ensure_parent_dir(DB_PATH)
 # threadpool and the APScheduler worker thread.
 engine = create_engine(
     f"sqlite:///{Path(DB_PATH).expanduser().resolve()}",
-    connect_args={"check_same_thread": False},
+    connect_args={"check_same_thread": False, "timeout": 15},
     echo=False,
     future=True,
 )
@@ -51,6 +51,17 @@ def init_db() -> None:
     """Create all tables if they do not already exist."""
     _ensure_parent_dir(DB_PATH)
     Base.metadata.create_all(bind=engine)
+    # Upgrade existing local installs in place. Never infer posting date from
+    # discovery date. A writer lock serializes simultaneous API/CLI startups.
+    with engine.connect() as conn:
+        conn.exec_driver_sql("PRAGMA journal_mode=WAL")
+        conn.exec_driver_sql("BEGIN IMMEDIATE")
+        columns = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(jobs)")}
+        if "posted_at" not in columns:
+            conn.exec_driver_sql("ALTER TABLE jobs ADD COLUMN posted_at DATETIME")
+        conn.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_jobs_url ON jobs(url)")
+        conn.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_jobs_fit ON jobs(status,fit_score,posted_at)")
+        conn.commit()
 
 
 def get_db() -> Iterator[Session]:

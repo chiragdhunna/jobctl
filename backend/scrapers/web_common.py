@@ -69,7 +69,7 @@ def get_json(url: str, params: Optional[Dict[str, Any]] = None, headers: Optiona
     try:
         resp = requests.get(url, params=params, headers=headers or HEADERS, timeout=TIMEOUT)
     except requests.RequestException as exc:
-        logger.warning("[web] request failed for %s: %s", url, exc)
+        logger.warning("[web] request failed for %s: %s", url, type(exc).__name__)
         return None
     if resp.status_code != 200:
         logger.warning("[web] HTTP %s for %s", resp.status_code, url)

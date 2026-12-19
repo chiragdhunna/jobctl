@@ -47,6 +47,7 @@ def job_to_dict(job: Job, *, include_description: bool = False) -> Dict[str, Any
         "location": job.location,
         "url": job.url,
         "salary_range": job.salary_range,
+        "posted_at": job.posted_at.isoformat() if job.posted_at else None,
         "discovered_at": job.discovered_at.isoformat() if job.discovered_at else None,
         "fit_score": job.fit_score,
         "score_details": details,

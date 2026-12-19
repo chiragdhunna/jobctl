@@ -26,6 +26,8 @@ class TheMuseScraper(WebScraper):
         seen = set()
         for category in self.CATEGORIES:
             for page in range(1, self.PAGES + 1):
+                if self.stopped():
+                    return out
                 data = get_json(self.URL, {"category": category, "page": page})
                 for j in (data or {}).get("results", []) or []:
                     jid = str(j.get("id"))
@@ -43,7 +45,7 @@ class TheMuseScraper(WebScraper):
                     if company.lower() in self.exclude or not location_ok(location, self.locations):
                         continue
                     out.append(ScrapedJob(
-                        source=self.source, external_id=jid, title=title, company=company,
+                        source=self.source, posted_at=j.get("publication_date"), external_id=jid, title=title, company=company,
                         url=((j.get("refs") or {}).get("landing_page")) or "",
                         location=location, description_raw=strip_html(j.get("contents")),
                     ))

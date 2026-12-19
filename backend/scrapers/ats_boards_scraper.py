@@ -23,7 +23,7 @@ from backend.db.models import JobSource
 from backend.scrapers.base import (
     BaseScraper,
     ScrapedJob,
-    persist_scraped_jobs,
+    collect_sources,
     strip_html,
     title_matches_roles,
 )
@@ -76,6 +76,8 @@ class _CompanyListScraper(BaseScraper):
     def scrape(self) -> List[ScrapedJob]:
         out: List[ScrapedJob] = []
         for slug in self.companies:
+            if self.stopped():
+                break
             try:
                 found = self._scrape_company(slug)
             except requests.RequestException as exc:
@@ -112,6 +114,7 @@ class GreenhouseScraper(_CompanyListScraper):
                     url=j.get("absolute_url") or "",
                     location=location,
                     description_raw=strip_html(j.get("content")),
+                    posted_at=j.get("first_published"),
                 )
             )
         return out
@@ -135,7 +138,11 @@ class LeverScraper(_CompanyListScraper):
                 continue
             cats = j.get("categories") or {}
             location = cats.get("location") or (cats.get("allLocations") or [None])[0]
-            description = j.get("descriptionPlain") or j.get("descriptionBodyPlain")
+            description = "\n".join(filter(None, [
+                j.get("descriptionPlain") or j.get("descriptionBodyPlain"),
+                *(strip_html(section.get("content")) for section in (j.get("lists") or [])),
+                j.get("additionalPlain"),
+            ]))
             out.append(
                 ScrapedJob(
                     source=self.source,
@@ -145,6 +152,7 @@ class LeverScraper(_CompanyListScraper):
                     url=j.get("hostedUrl") or j.get("applyUrl") or "",
                     location=location,
                     description_raw=description,
+                    posted_at=j.get("createdAt"),
                 )
             )
         return out
@@ -180,6 +188,7 @@ class AshbyScraper(_CompanyListScraper):
                     url=j.get("jobUrl") or j.get("applyUrl") or "",
                     location=location,
                     description_raw=j.get("descriptionPlain"),
+                    posted_at=j.get("publishedAt"),
                     salary_range=_ashby_salary(j.get("compensation")),
                 )
             )
@@ -221,6 +230,8 @@ class WorkdayScraper(BaseScraper):
         seen_paths = set()
         queries = self.roles or [""]
         for q in queries:
+            if self.stopped():
+                break
             body = {"appliedFacets": {}, "limit": 20, "offset": 0, "searchText": q}
             resp = requests.post(cxs_url, json=body, headers=HEADERS, timeout=self.timeout)
             if resp.status_code != 200:
@@ -229,15 +240,31 @@ class WorkdayScraper(BaseScraper):
             for jp in (resp.json() or {}).get("jobPostings", []) or []:
                 title = jp.get("title") or ""
                 path = jp.get("externalPath") or ""
-                if path in seen_paths:
+                if not path.startswith("/job/") or path in seen_paths:
                     continue
                 seen_paths.add(path)
                 if not title_matches_roles(title, self.roles):
                     continue
+                description = None
+                posted = jp.get("postedOn")
+                if self.stopped():
+                    break
+                # CxS returns only titles in the listing. Get detail for matches.
+                try:
+                    response = requests.get(cxs_url.rsplit("/", 1)[0] + path,
+                                            headers=HEADERS, timeout=self.timeout)
+                    if response.ok:
+                        info = response.json().get("jobPostingInfo") or {}
+                        description = strip_html(info.get("jobDescription"))
+                        posted = info.get("postedOn") or posted
+                except (ValueError, requests.RequestException):
+                    logger.info("Workday detail unavailable for %s", company)
                 out.append(
                     ScrapedJob(
                         source=self.source,
-                        external_id=path or None,
+                        external_id=f"{company}:{path}",
+                        description_raw=description,
+                        posted_at=posted,
                         title=title,
                         company=company,
                         url=f"{site_url}{path}" if site_url else path,
@@ -311,6 +338,7 @@ class SmartRecruitersScraper(_CompanyListScraper):
                 external_id=str(p.get("id")) if p.get("id") else None,
                 title=title, company=company, url=url, location=location,
                 description_raw=strip_html(description),
+                posted_at=p.get("releasedDate"),
             ))
         return out
 
@@ -347,6 +375,7 @@ class RecruiteeScraper(_CompanyListScraper):
                 url=o.get("careers_url") or o.get("careers_apply_url") or "",
                 location=location,
                 description_raw=strip_html(o.get("description")),
+                posted_at=o.get("published_at"),
                 salary_range=(o.get("salary") or None) if isinstance(o.get("salary"), str) else None,
             ))
         return out
@@ -394,6 +423,7 @@ def build_scrapers(
 def run_ats_scrape(
     db: Session,
     platform_toggles: Optional[Dict[str, bool]] = None,
+    *, stopped=lambda: False, progress=None,
 ) -> Dict[str, Dict]:
     """Scrape all configured ATS boards and persist results.
 
@@ -402,18 +432,5 @@ def run_ats_scrape(
     roles = config.target_roles()
     companies = config.ats_companies()
     exclude = config.exclude_companies()
-    summary: Dict[str, Dict] = {}
-
-    for scraper in build_scrapers(roles, companies, exclude):
-        if platform_toggles is not None and not platform_toggles.get(scraper.source, True):
-            summary[scraper.source] = {"skipped": "platform disabled"}
-            continue
-        try:
-            jobs = scraper.scrape()
-        except Exception as exc:  # noqa: BLE001 - never let one source break the run
-            logger.exception("[%s] scrape failed", scraper.source)
-            summary[scraper.source] = {"error": str(exc)}
-            continue
-        created, seen = persist_scraped_jobs(db, jobs)
-        summary[scraper.source] = {"found": seen, "new": created}
-    return summary
+    return collect_sources(db, build_scrapers(roles, companies, exclude),
+                           platform_toggles or {}, stopped, progress)
