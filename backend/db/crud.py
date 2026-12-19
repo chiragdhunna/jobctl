@@ -203,19 +203,33 @@ def create_outreach_draft(
 
 
 def jobs_with_outreach_state(db: Session, statuses: list[str]) -> list[dict]:
-    """Overview rows for the dashboard: jobs + whether contact/drafts exist."""
-    jobs = list_jobs(db, statuses=statuses, limit=1000)
+    """One summary query. Never materialize the JDs or draft bodies on this screen."""
+    from sqlalchemy import func
+
+    latest_contact = (
+        select(OutreachContact.id).where(OutreachContact.job_id == Job.id)
+        .order_by(OutreachContact.found_at.desc(), OutreachContact.id.desc())
+        .limit(1).correlate(Job).scalar_subquery()
+    )
+    query = (
+        select(Job.id, Job.title, Job.company, Job.status, Job.fit_score, Job.url,
+               OutreachContact.name, OutreachContact.confidence,
+               func.count(OutreachDraft.id).label("drafts"),
+               func.group_concat(OutreachDraft.status.distinct()).label("states"))
+        .outerjoin(OutreachContact, OutreachContact.id == latest_contact)
+        .outerjoin(OutreachDraft, OutreachDraft.job_id == Job.id)
+        .where(Job.status.in_(statuses))
+        .group_by(Job.id).order_by(Job.discovered_at.desc()).limit(1000)
+    )
     out = []
-    for j in jobs:
-        contact = get_outreach_contact(db, j.id)
-        drafts = list_outreach_drafts(db, j.id)
+    for j in db.execute(query):
         out.append({
             "job_id": j.id, "title": j.title, "company": j.company,
             "job_status": j.status, "fit_score": j.fit_score, "url": j.url,
-            "contact_found": bool(contact and contact.name),
-            "contact_confidence": contact.confidence if contact else None,
-            "drafts": len(drafts),
-            "draft_statuses": sorted({d.status for d in drafts}),
+            "contact_found": bool(j.name),
+            "contact_confidence": j.confidence,
+            "drafts": j.drafts,
+            "draft_statuses": sorted(j.states.split(",")) if j.states else [],
         })
     return out
 

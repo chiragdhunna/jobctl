@@ -1,12 +1,8 @@
-"""Outreach — drafted recruiter messages you review and send YOURSELF.
-
-This page never sends anything. Copy a draft (code blocks have a copy button),
-open LinkedIn / your email client yourself, then record it with "I sent this".
-"""
+"""Review job-specific contact evidence, write drafts and optionally use Gmail."""
 
 from __future__ import annotations
 
-import urllib.parse
+from urllib.parse import quote, urlencode, urlsplit
 
 import streamlit as st
 
@@ -15,187 +11,192 @@ from theme import inject_theme, page_header
 
 st.set_page_config(page_title="Outreach · jobctl", page_icon="✉️", layout="wide")
 inject_theme()
+page_header("outreach", cmd="outreach --review",
+            subtitle="Build a note around one piece of relevant work. Each delivery needs your review.")
 
-page_header(
-    "outreach",
-    cmd="outreach --drafts --review-only",
-    subtitle="Personalized drafts for recruiters & hiring managers. Draft-only: you review and send every message yourself.",
-)
 
-# --- Overview ---------------------------------------------------------------- #
+def action(fn, *args, **kwargs):
+    try:
+        result = fn(*args, **kwargs)
+        if result.get("method") == "template_fallback":
+            st.session_state["outreach_notice"] = "AI was unavailable or incomplete. Used the local template."
+        st.rerun()
+    except api.APIError as exc:
+        st.error(str(exc))
+
+
+def show_leads(leads):
+    if not any(leads.values()):
+        st.caption("No public contact details found here.")
+    for person in leads["people"]:
+        st.text(f"{person['name']} · {person['title']}")
+    for email in leads["emails"]:
+        st.code(email, language=None)
+    for link in leads["linkedin"]:
+        st.link_button(link, link)
+
+
+def gmail_controls(draft, sender, recipient, subject, body, allow_send):
+    """Bind confirmation to the exact on-screen values, including the connected account."""
+    st.text(f"From   {sender}\nTo     {recipient or 'Add a contact email first'}")
+    if not recipient:
+        return
+    if body != draft["draft_text"] or subject != draft["subject"] or draft["status"] == "needs_owner_input":
+        st.caption("Review the message and save your edits before using Gmail.")
+        return
+    payload = {"sender": sender, "recipient": recipient, "body": body, "subject": subject}
+    endpoint = f"/outreach/{draft['job_id']}/draft/{draft['id']}/gmail"
+    if st.button("Create a draft in Gmail", key=f"gmail_draft_{draft['id']}"):
+        action(api._req, "POST", endpoint, json={**payload, "confirm": "CREATE GMAIL DRAFT"})
+    if allow_send:
+        approved = st.checkbox("I verified the recipient and reviewed the exact message above.",
+                               key=f"confirm_{draft['id']}_{hash(tuple(payload.values()))}")
+        if st.button("Send this email now", disabled=not approved, key=f"gmail_send_{draft['id']}"):
+            action(api._req, "POST", endpoint, json={**payload, "confirm": "SEND EMAIL"})
+    else:
+        st.caption("Direct sending is off. Set GMAIL_ALLOW_SEND=true in .env and restart to enable it.")
+
+
 try:
     rows = api.outreach_overview()
 except api.APIError as exc:
     st.error(str(exc))
     st.stop()
 
+with st.expander("Gmail connection"):
+    try:
+        gmail = api._req("GET", "/outreach/gmail/status")
+    except api.APIError:
+        gmail = {"connected": False, "error": "Gmail requires a local backend on localhost."}
+    if gmail.get("connected"):
+        st.text(f"Connected account · {gmail['sender']}")
+        st.caption("A Gmail draft stays in Gmail for editing and sending there.")
+    else:
+        if gmail.get("error"):
+            st.warning(gmail["error"])
+        st.write("Enable the Gmail API and save a Desktop OAuth client in "
+                 "`data/gmail-client.json`. Run this on the backend computer and refresh.")
+        st.code("python -m backend.outreach.gmail connect", language="bash")
+        st.caption("Google grants permission to manage drafts and send mail. Direct sending starts disabled.")
+
 if not rows:
-    st.info(
-        "No recommended or applied jobs yet — outreach drafts attach to those. "
-        "Discover + score jobs first (★ Recommended page), then come back here.",
-        icon="✉️",
-    )
+    st.info("Recommended, applied and review jobs appear here once discovery has run.")
     st.stop()
 
-rows.sort(key=lambda r: (-(r.get("fit_score") or 0)))
-label = {
-    r["job_id"]: (
-        f"#{r['job_id']} · {r['title']} — {r['company']}"
-        f"  [{'contact ✓' if r['contact_found'] else 'no contact'} · "
-        f"{r['drafts']} draft(s)]"
-    )
-    for r in rows
+rows.sort(key=lambda row: -(row.get("fit_score") or 0))
+labels = {
+    row["job_id"]: f"{row['title']} · {row['company']} · {row['drafts']} drafts · #{row['job_id']}"
+    for row in rows
 }
-job_id = st.selectbox("Job", options=list(label.keys()), format_func=lambda i: label[i])
-
+job_id = st.selectbox("Choose a job", list(labels), format_func=labels.get)
 try:
     data = api.get_outreach(job_id)
 except api.APIError as exc:
     st.error(str(exc))
     st.stop()
 
-st.markdown(
-    f'<span class="ja-title">{data["title"]}</span> · '
-    f'<span class="ja-company">{data["company"]}</span> '
-    f'<span class="ja-meta">· <a href="{data["url"]}" target="_blank">open posting</a></span>',
-    unsafe_allow_html=True,
-)
+contact = data["contact"] or {}
+recipient = contact.get("email") or ""
+linkedin = contact.get("linkedin_url") or ""
+if "outreach_notice" in st.session_state:
+    st.warning(st.session_state.pop("outreach_notice"))
 
-# --- Contact ------------------------------------------------------------------ #
-contact = data.get("contact")
-ccol, rcol = st.columns([3, 1])
-with ccol:
-    if contact and contact.get("name"):
-        bits = [f"**{contact['name']}**"]
-        if contact.get("title"):
-            bits.append(contact["title"])
-        bits.append(f"confidence: {contact['confidence']} · via {contact['source']}")
-        st.markdown(" · ".join(bits))
-        links = []
-        if contact.get("linkedin_url"):
-            links.append(f"[LinkedIn profile]({contact['linkedin_url']})")
-        if contact.get("email"):
-            links.append(f"`{contact['email']}`")
-        if links:
-            st.markdown(" · ".join(links))
-    else:
-        st.markdown(
-            "**No contact identified** — nothing was fabricated. Drafts address "
-            "the Hiring Team generically; add a real contact below if you find one, "
-            "or send the general version."
-        )
-        if contact and (contact.get("email") or contact.get("linkedin_url")):
-            extras = []
-            if contact.get("email"):
-                extras.append(f"recruiting inbox found: `{contact['email']}`")
-            if contact.get("linkedin_url"):
-                extras.append(f"[LinkedIn link found]({contact['linkedin_url']})")
-            st.markdown(" · ".join(extras))
-with rcol:
-    if st.button("♻️ Regenerate drafts", width="stretch",
-                 help="New contact lookup + fresh drafts (uses the LLM)"):
-        with st.spinner("Identifying contact + drafting…"):
+left, right = st.columns([1, 1.3])
+with left, st.container(border=True):
+    st.subheader("Recipient")
+    st.caption(f"Source · {contact.get('source', 'unknown')}   /   Confidence · {contact.get('confidence', 'none')}")
+    st.link_button("Find recruiters on LinkedIn", data["search"])
+    if data["url"].startswith("https://"):
+        st.link_button("Open posting", data["url"])
+    with st.expander("Check contact evidence"):
+        st.caption("Verify each address and profile. They may refer to different people.")
+        show_leads(data["leads"])
+        if st.button("Scan public ATS posting", key=f"scan_{job_id}"):
             try:
-                api.regenerate_outreach(job_id)
-                st.rerun()
+                st.session_state[f"leads_{job_id}"] = api._req("POST", f"/outreach/{job_id}/scan")
             except api.APIError as exc:
                 st.error(str(exc))
-
-with st.expander("✏️ Add / correct the contact manually"):
+        if f"leads_{job_id}" in st.session_state:
+            st.caption("Public listing")
+            show_leads(st.session_state[f"leads_{job_id}"])
     with st.form(f"contact_form_{job_id}"):
-        n = st.text_input("Name", value=(contact or {}).get("name") or "")
-        t = st.text_input("Title", value=(contact or {}).get("title") or "")
-        lu = st.text_input("LinkedIn URL", value=(contact or {}).get("linkedin_url") or "")
-        em = st.text_input("Email", value=(contact or {}).get("email") or "")
+        name = st.text_input("Name", value=contact.get("name") or "")
+        title = st.text_input("Title", value=contact.get("title") or "")
+        url = st.text_input("LinkedIn profile", value=linkedin)
+        email = st.text_input("Email", value=recipient)
         if st.form_submit_button("Save contact"):
-            try:
-                api.set_outreach_contact(job_id, name=n or None, title=t or None,
-                                         linkedin_url=lu or None, email=em or None)
-                st.rerun()
-            except api.APIError as exc:
-                st.error(str(exc))
+            action(api.set_outreach_contact, job_id, name=name, title=title, linkedin_url=url, email=email)
 
-st.divider()
+with right, st.container(border=True):
+    st.subheader("Write an introduction")
+    st.caption("Save the contact on the left first. Each run adds three drafts to this job.")
+    notes = st.text_area("Relevant detail from their profile", key=f"notes_{job_id}",
+                         max_chars=1000, placeholder="I saw your team is moving its API to Python.")
+    use_ai = st.radio("Writing mode", ["Local template", "AI assistant"], horizontal=True) == "AI assistant"
+    template = ""
+    if use_ai:
+        st.caption("Sends public résumé facts, job text, recipient name, title and this note to the selected model.")
+    else:
+        template = st.text_area("Reusable email and LinkedIn template", value=data["template"],
+                                height=215, max_chars=4000, key="outreach_template")
+        st.caption("Available fields")
+        st.code("{first_name} {contact_title} {company} {role} {intro}\n"
+                "{context} {proof} {skills} {name}", language=None)
+        if st.button("Save template for future jobs", help="Clear and save to restore the built-in template."):
+            action(api._req, "PUT", "/outreach/templates/default", json={"template": template})
+    if st.button("Prepare drafts", type="primary"):
+        with st.spinner("Writing the drafts…"):
+            action(api._req, "POST", f"/outreach/{job_id}/regenerate", timeout=api.LLM_TIMEOUT,
+                   json={"template": template, "notes": notes, "use_ai": use_ai})
 
-# --- Drafts -------------------------------------------------------------------- #
-drafts = data.get("drafts") or []
-if not drafts:
-    st.info("No drafts yet for this job — click **Regenerate drafts** above to create "
-            "the LinkedIn + email pair.", icon="📝")
+if not data["drafts"]:
     st.stop()
 
-# newest first per channel
-latest = {}
-for d in drafts:
-    latest.setdefault(d["channel"], d)
-
-CHANNEL_META = {
-    "linkedin_message": ("💬 LinkedIn message", "Short and specific — paste into LinkedIn yourself."),
-    "email": ("📧 Email", "Opens YOUR email client via mailto — you press send."),
-}
-
-for channel, d in latest.items():
-    title, hint = CHANNEL_META.get(channel, (channel, ""))
-    with st.container(border=True):
-        head = f"**{title}** · status: `{d['status']}`"
-        if d.get("sent_at"):
-            head += f" · sent {d['sent_at'][:10]}"
-        st.markdown(head)
-        if d["status"] == "needs_owner_input":
-            st.warning(
-                "Flagged: the draft either tripped the template-filler check or the "
-                "JD was too thin for a specific hook. Edit in your own angle before "
-                "sending — don't send it as-is.",
-                icon="✋",
-            )
-        st.caption(hint)
-
+st.subheader("Review and deliver")
+channels = {"email": "Email", "linkedin_connection": "Connection note", "linkedin_message": "LinkedIn message"}
+for tab, channel in zip(st.tabs(list(channels.values())), channels):
+    with tab:
+        history = [d for d in data["drafts"] if d["channel"] == channel]
+        if not history:
+            st.caption("Prepare new drafts to add this channel.")
+            continue
+        draft = st.selectbox("Version", history, key=f"versions_{job_id}_{channel}_{history[0]['id']}",
+                             format_func=lambda d: f"#{d['id']} · {d['generated_at'][:16]} UTC · {d['status']}")
+        did = draft["id"]
+        state = draft["status"]
+        locked = state not in ("draft", "edited", "needs_owner_input")
+        if state == "needs_owner_input":
+            st.warning("Check the match and wording. Add a relevant example or edit the message before delivery.")
+        if state in ("gmail_sending", "gmail_drafting", "delivery_uncertain"):
+            st.warning("Awaiting confirmation. Check Sent and Drafts in Gmail before taking another action.")
+        if state == "gmail_drafted":
+            st.success("Draft created in Gmail. Edit and send that copy in Gmail.")
+            st.link_button("Open Gmail drafts", "https://mail.google.com/mail/#drafts")
+        if state == "sent":
+            st.success(f"Recorded as sent on {draft['sent_at'][:10]}.")
         subject = None
         if channel == "email":
-            subject = st.text_input("Subject", value=d.get("subject") or "", key=f"subj_{d['id']}")
-        edited = st.text_area("Draft", value=d["draft_text"], height=160, key=f"text_{d['id']}",
-                              label_visibility="collapsed")
-
-        st.code(edited or d["draft_text"], language=None)  # native copy button
-
-        cols = st.columns([1.2, 1.4, 1.2, 1, 1])
-        with cols[0]:
-            if st.button("💾 Save my edits", key=f"save_{d['id']}", width="stretch"):
-                try:
-                    api.save_outreach_draft(job_id, d["id"], edited, subject)
-                    st.rerun()
-                except api.APIError as exc:
-                    st.error(str(exc))
-        with cols[1]:
-            if channel == "email":
-                email_to = (contact or {}).get("email") or ""
-                mailto = (
-                    f"mailto:{urllib.parse.quote(email_to)}"
-                    f"?subject={urllib.parse.quote(subject or d.get('subject') or '')}"
-                    f"&body={urllib.parse.quote(edited or d['draft_text'])}"
-                )
-                st.link_button("📮 Compose in my email app", mailto, width="stretch",
-                               help="Opens your own mail client pre-filled. Sending stays in your hands.")
-            elif (contact or {}).get("linkedin_url"):
-                st.link_button("👤 Open LinkedIn profile", contact["linkedin_url"], width="stretch")
-        with cols[2]:
-            if d["status"] != "sent" and st.button("✓ I sent this", key=f"sent_{d['id']}",
-                                                    width="stretch",
-                                                    help="Records that YOU sent it — status only"):
-                try:
-                    api.mark_draft_sent(job_id, d["id"])
-                    st.rerun()
-                except api.APIError as exc:
-                    st.error(str(exc))
-        with cols[3]:
-            if d["status"] not in ("sent", "skipped") and st.button(
-                    "Skip", key=f"skip_{d['id']}", width="stretch"):
-                try:
-                    api.skip_draft(job_id, d["id"])
-                    st.rerun()
-                except api.APIError as exc:
-                    st.error(str(exc))
-
-st.caption("By design there is no send button here — copy the draft, send it from your "
-           "own LinkedIn/email, then record it. Automated cold outreach reads as spam; "
-           "the drafting is automated, the judgment stays yours.")
+            subject = st.text_input("Subject", value=draft["subject"] or "", key=f"subject_{did}", disabled=locked)
+        body = st.text_area("Message", value=draft["draft_text"], height=180, key=f"body_{did}", disabled=locked)
+        st.caption(f"{len(body)} characters")
+        with st.expander("Copy text", expanded=channel != "email"):
+            st.code(body, language=None)
+        actions = st.columns(4)
+        with actions[0]:
+            if not locked and st.button("Save edits", key=f"save_{did}"):
+                action(api.save_outreach_draft, job_id, did, body, subject)
+        with actions[1]:
+            if channel == "email" and not locked:
+                query = urlencode({"subject": subject, "body": body}, quote_via=quote)
+                st.link_button("Email app", f"mailto:{quote(recipient, safe='@')}?{query}")
+            elif channel != "email" and urlsplit(linkedin).hostname in ("www.linkedin.com", "linkedin.com"):
+                st.link_button("Connect on LinkedIn" if channel == "linkedin_connection" else "Message on LinkedIn", linkedin)
+        with actions[2]:
+            if (not locked or state in ("gmail_drafted", "delivery_uncertain")) and st.button(
+                    "I sent this", key=f"sent_{did}", help="Record an external send only."):
+                action(api.mark_draft_sent, job_id, did)
+        with actions[3]:
+            if (not locked or state == "delivery_uncertain") and st.button("Skip", key=f"skip_{did}"):
+                action(api.skip_draft, job_id, did)
+        if channel == "email" and gmail.get("connected") and not locked:
+            gmail_controls(draft, gmail["sender"], recipient, subject, body, gmail.get("allow_send"))

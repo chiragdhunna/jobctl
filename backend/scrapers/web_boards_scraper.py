@@ -20,6 +20,7 @@ from backend import config
 from backend.scrapers.adzuna_scraper import AdzunaScraper
 from backend.scrapers.arbeitnow_scraper import ArbeitnowScraper
 from backend.scrapers.base import collect_sources
+from backend.scrapers.careers import CareersScraper
 from backend.scrapers.jobicy_scraper import JobicyScraper
 from backend.scrapers.remoteok_scraper import RemoteOKScraper
 from backend.scrapers.remotive_scraper import RemotiveScraper
@@ -41,6 +42,7 @@ WEB_SCRAPER_CLASSES = [
     JobicyScraper,
     TheMuseScraper,
     AdzunaScraper,
+    CareersScraper,
 ]
 
 

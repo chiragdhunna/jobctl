@@ -16,6 +16,9 @@ locations:
 
 exclude_companies: []
 
+# Public HTTPS pages with JobPosting structured data, one URL per line.
+career_pages: []
+
 # Minimum acceptable salary (in LPA — lakhs per annum). Used as a soft filter.
 salary_floor_lpa: 10
 
@@ -34,6 +37,7 @@ platforms:
 # Independently-toggleable discovery sources (parallel to platforms above).
 # Web-wide public APIs + extra company-ATS platforms added in Phase 2.
 sources:
+  careers: true
   remotive: true
   remoteok: true
   arbeitnow: true

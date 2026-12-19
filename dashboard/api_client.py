@@ -163,7 +163,7 @@ def list_applications() -> List[Dict[str, Any]]:
     return _req("GET", "/applications")
 
 
-# -- outreach (DRAFT-ONLY: nothing here sends anything) ---------------------- #
+# -- outreach review -------------------------------------------------------- #
 def outreach_overview() -> List[Dict[str, Any]]:
     return _req("GET", "/outreach")
 

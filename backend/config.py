@@ -128,6 +128,7 @@ DEFAULT_PLATFORM_TOGGLES: Dict[str, bool] = {
 # Independently-toggleable discovery sources (parallel to platform toggles).
 # These gate the web-board + extra-ATS scrapers added in Phase 2.
 DEFAULT_SOURCE_TOGGLES: Dict[str, bool] = {
+    "careers": True,
     "remotive": True,
     "remoteok": True,
     "arbeitnow": True,
@@ -218,8 +219,7 @@ def source_defaults() -> Dict[str, bool]:
 def outreach_settings() -> Dict[str, Any]:
     """Outreach draft generation settings (keywords.yaml `outreach` block).
 
-    DRAFT-ONLY by design: these settings control automatic DRAFT generation.
-    There is deliberately no send setting and none should be added.
+    Scheduled work stops at drafts. Gmail delivery requires a separate review.
     """
     block = load_keywords().get("outreach") or {}
     return {

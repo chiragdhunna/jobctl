@@ -183,10 +183,7 @@ class OutreachContact(Base):
 
 
 class OutreachDraft(Base):
-    """A drafted outreach message. NEVER sent by the system — the owner sends
-    manually; `status`/`sent_at` are bookkeeping the owner updates via the
-    dashboard after sending it themselves.
-    """
+    """Outreach text and delivery state, including manually confirmed Gmail actions."""
 
     __tablename__ = "outreach_drafts"
 
