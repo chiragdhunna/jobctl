@@ -104,3 +104,19 @@ for _, row in view.head(50).iterrows():
             if r.get("custom_answers"):
                 with st.expander("Answers you submitted"):
                     st.json(r["custom_answers"])
+
+            if r["status"] == "pending_review":
+                with st.expander("Resolve this attempt"):
+                    st.caption("Stop the worker. Check the employer site and email first. Add any missing answers in CV Studio before allowing another attempt.")
+                    decision = st.radio("What did you find?", [
+                        "Submitted", "Not submitted · retry on a future run", "Not submitted · skip"],
+                        index=None, key=f"resolve_{r['id']}")
+                    verified = st.checkbox("I checked the actual application status.", key=f"checked_{r['id']}")
+                    if st.button("Save decision", key=f"save_{r['id']}", disabled=not verified or not decision):
+                        code = "submitted" if decision == "Submitted" else "retry" if "retry" in decision else "skip"
+                        try:
+                            api._req("POST", f"/applications/{r['id']}/resolve",
+                                     json={"verified_on_portal": True, "decision": code})
+                            st.rerun()
+                        except api.APIError as exc:
+                            st.error(str(exc))

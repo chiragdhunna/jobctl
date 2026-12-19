@@ -56,7 +56,9 @@ class ApplicationStatus:
     FAILED = "failed"
     PENDING_REVIEW = "pending_review"
 
-    ALL = (SUBMITTED, FAILED, PENDING_REVIEW)
+    NOT_SUBMITTED = "not_submitted"
+
+    ALL = (SUBMITTED, FAILED, PENDING_REVIEW, NOT_SUBMITTED)
 
 
 class JobSource:

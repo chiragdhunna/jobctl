@@ -26,6 +26,7 @@ router = APIRouter(prefix="/worker", tags=["worker"])
 @router.get("")
 def overview(db: Session = Depends(get_db)):
     settings = effective_settings(db)
+    companies = config.ats_companies()
     counts = dict(db.execute(select(Job.status, func.count(Job.id)).group_by(Job.status)).all())
     return {
         **worker.status(), "counts": counts, "threshold": settings["score_threshold"],
@@ -33,7 +34,7 @@ def overview(db: Session = Depends(get_db)):
         "verified": load_profile()["verified"], "roles": config.target_roles(),
         "locations": config.target_locations(), "dry_run": config.AUTOMATION_DRY_RUN,
         "portals": [key for key in PORTALS if settings["platform_toggles"].get(key)
-                    and config.ats_companies().get(key)],
+                    and companies.get(key)],
     }
 
 

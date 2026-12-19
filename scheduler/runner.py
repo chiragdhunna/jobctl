@@ -61,7 +61,8 @@ def cycle_lock():
 
 def _claim(db, job):
     """Reserve before any external side effect. Crashes leave a review record."""
-    existing = select(Application.id).where(Application.job_id == job.id).exists()
+    existing = select(Application.id).where(Application.job_id == job.id,
+                                            Application.status != "not_submitted").exists()
     changed = db.execute(update(Job).where(
         Job.id == job.id, Job.status == JobStatus.QUEUED, ~existing
     ).values(status=JobStatus.NEEDS_REVIEW))
@@ -82,7 +83,7 @@ def _applications(db, options, settings, stopped, report, cycle_start):
     sources = [p for p in options.platforms if settings["platform_toggles"].get(p)]
     stmt = select(Job).where(
         Job.status == JobStatus.QUEUED, Job.fit_score >= settings["score_threshold"],
-        ~Job.applications.any(),
+        ~Job.applications.any(Application.status != "not_submitted"),
     )
     if options.mode == "live":
         stmt = stmt.where(Job.source.in_(sources), Job.last_seen_at >= cycle_start)

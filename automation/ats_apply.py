@@ -47,7 +47,7 @@ def portal_url(job):
         if job.source != "greenhouse" or not (job.external_id or "").isdigit():
             return None
         for slug in config.ats_companies().get("greenhouse", []):
-            if re.fullmatch(r"[\w-]+", slug) and slug.casefold() == job.company.casefold():
+            if re.fullmatch(r"[\w-]+", slug) and slug.casefold() == job.company.casefold().removesuffix(" job board"):
                 return f"https://job-boards.greenhouse.io/{slug}/jobs/{job.external_id}"
         return None
     if job.source == "lever" and not parts.path.rstrip("/").endswith("/apply"):
@@ -147,8 +147,19 @@ def submit(page, job, packet, profile, stopped):
 
     page.goto(target, wait_until="domcontentloaded", timeout=25000)
     check()
+    if urlsplit(page.url).path.rstrip("/") != urlsplit(target).path.rstrip("/"):
+        raise Review("The posting URL changed. Check for a closed or replaced role")
     if job.source == "workday":
-        if not page.get_by_text(profile["email"], exact=True).first.is_visible():
+        identity = page.get_by_text(profile["email"], exact=True).first
+        if not identity.is_visible():
+            menu = page.locator('[data-automation-id="accountSettings"], [data-automation-id="userMenu"]').first
+            if menu.is_visible():
+                menu.click()
+                identity.wait_for(state="visible")
+                menu.click()
+            else:
+                raise Review("Confirm the Workday session and profile email manually")
+        if not profile["email"]:
             raise Review("Confirm the Workday session and profile email manually")
         page.locator('[data-automation-id="adventureButton"], [data-automation-id="applyButton"]').first.click()
         page.get_by_text("Apply Manually", exact=True).first.click()

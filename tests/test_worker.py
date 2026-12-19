@@ -138,8 +138,11 @@ def test_host_matching():
     assert forms.portal_url(posting(url="https://jobs.lever.co/a/b?source=x")) == "https://jobs.lever.co/a/b/apply?source=x"
 
 
-@pytest.mark.parametrize("required, cancel", [(False, False), (True, False), (False, True)])
-def test_offline_form_submission(tmp_path, monkeypatch, required, cancel):
+@pytest.mark.parametrize("source, required, cancel", [
+    ("lever", False, False), ("lever", True, False), ("lever", False, True),
+    ("ashby", False, False), ("greenhouse", False, False), ("workday", False, False)
+])
+def test_offline_form_submission(tmp_path, monkeypatch, source, required, cancel):
     from playwright.sync_api import sync_playwright, Error
     monkeypatch.setattr(runner.config, "AUTOMATION_DRY_RUN", False)
     path = tmp_path / "test.pdf"
@@ -149,6 +152,18 @@ def test_offline_form_submission(tmp_path, monkeypatch, required, cancel):
     <input name="email" type=email required><input name="resume" type=file>
     """ + ('<input aria-label="Visa required?" required>' if required else "") + """
     <button>Submit Application</button></form>"""
+    urls = {"greenhouse": "https://job-boards.greenhouse.io/team/jobs/1",
+            "lever": "https://jobs.lever.co/team/1",
+            "ashby": "https://jobs.ashbyhq.com/team/1",
+            "workday": "https://example.wd1.myworkdayjobs.com/en-US/site/job/test/1"}
+    if source == "workday":
+        monkeypatch.setattr(runner.config, "ats_companies", lambda: {
+            "workday": [{"site_url": "https://example.wd1.myworkdayjobs.com/en-US/site"}]
+        })
+        content = ('<span>pat@example.org</span><button data-automation-id="applyButton">Apply</button>'
+                   '<button>Apply Manually</button><main>' + content + '</main>')
+    if source == "ashby":
+        content = '<button>Application</button>' + content
     with sync_playwright() as pw:
         try:
             browser = pw.chromium.launch(headless=True)
@@ -161,7 +176,7 @@ def test_offline_form_submission(tmp_path, monkeypatch, required, cancel):
         def stop():
             return cancel and bool(page.locator('input[type=file]').count()) and bool(page.locator('input[type=file]').input_value())
         try:
-            args = (page, posting(), dict(pdf_path=str(path)), PROFILE, stop)
+            args = (page, posting(source=source, url=urls[source]), dict(pdf_path=str(path)), PROFILE, stop)
             if required or cancel:
                 with pytest.raises(forms.Review, match="Visa|Stopped"):
                     forms.submit(*args)
@@ -192,3 +207,24 @@ def test_experience_screening(phrase):
     result = Matcher(PROFILE).evaluate(job)
     assert not result["eligible"]
     assert "years" in " ".join(result["gaps"])
+
+
+def test_review_required_before_retry(db):
+    job = posting(status="queued")
+    db.add(job)
+    db.commit()
+    attempt = runner._claim(db, job)
+    assert runner._claim(db, job) is None
+    app.dependency_overrides[get_db] = lambda: db
+    try:
+        with TestClient(app) as client:
+            url = f"/applications/{attempt.id}/resolve"
+            assert client.post(url, json={"decision": "retry"}).status_code == 422
+            approval = {"decision": "retry", "verified_on_portal": True}
+            assert client.post(url, json=approval).json()["status"] == "not_submitted"
+            assert client.post(url, json=approval).status_code == 409
+            runner.rank_jobs(db)
+            assert runner._claim(db, job)
+            assert db.query(Application).count() == 2
+    finally:
+        app.dependency_overrides.clear()

@@ -159,6 +159,8 @@ def mark_applied(
     job = crud.get_job(db, job_id)
     if job is None:
         raise HTTPException(status_code=404, detail="Job not found")
+    if any(a.status == "pending_review" for a in job.applications):
+        raise HTTPException(409, "Resolve the pending attempt on the Applied page.")
     if any(a.status == "submitted" for a in job.applications):
         return job_to_dict(job)
     payload = payload or MarkAppliedRequest()
@@ -335,6 +337,8 @@ def set_status(job_id: int, payload: StatusUpdate, db: Session = Depends(get_db)
     job = crud.get_job(db, job_id)
     if job is None:
         raise HTTPException(status_code=404, detail="Job not found")
+    if job.status == JobStatus.NEEDS_REVIEW and any(a.status == "pending_review" for a in job.applications):
+        raise HTTPException(409, "Resolve the pending attempt on the Applied page.")
     if job.status == JobStatus.APPLIED or payload.status == JobStatus.APPLIED:
         raise HTTPException(409, "Use the manual application history controls.")
     crud.set_job_status(db, job, payload.status)

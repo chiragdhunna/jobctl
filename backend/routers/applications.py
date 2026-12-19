@@ -7,7 +7,10 @@ GET /applications/{id}     -> one application with parsed custom answers
 from __future__ import annotations
 
 import json
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Literal
+
+from pydantic import BaseModel
+from sqlalchemy import update
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
@@ -54,3 +57,35 @@ def get_application(app_id: int, db: Session = Depends(get_db)) -> Dict[str, Any
     if app is None:
         raise HTTPException(status_code=404, detail="Application not found")
     return _application_to_dict(app)
+
+
+
+class Resolution(BaseModel):
+    decision: Literal["submitted", "retry", "skip"]
+    verified_on_portal: Literal[True]
+
+
+@router.post("/{app_id}/resolve")
+def resolve(app_id: int, payload: Resolution, db: Session = Depends(get_db)):
+    """Keep the failed attempt and only allow a retry after explicit reconciliation."""
+    from scheduler.runner import worker
+    if worker.status()["running"]:
+        raise HTTPException(409, "Stop the worker before reconciling applications.")
+    attempt = db.get(Application, app_id)
+    if attempt is None:
+        raise HTTPException(404, "Application not found")
+    job = attempt.job
+    if job.status != "needs_review" or any(a.status == "submitted" for a in job.applications):
+        raise HTTPException(409, "This job is no longer awaiting review.")
+    note = f"Owner verified {payload.decision}. " + (attempt.platform_response_notes or "")
+    changed = db.execute(
+        update(Application).where(Application.id == app_id, Application.status == "pending_review")
+        .values(status="submitted" if payload.decision == "submitted" else "not_submitted",
+                platform_response_notes=note)
+    )
+    if changed.rowcount != 1:
+        db.rollback()
+        raise HTTPException(409, "This attempt has already been reviewed.")
+    job.status = {"submitted": "applied", "retry": "new", "skip": "skipped"}[payload.decision]
+    db.commit()
+    return _application_to_dict(attempt)

@@ -35,7 +35,11 @@ async def lifespan(app: FastAPI):
     try:
         yield
     finally:
-        worker_router.worker.stop()
+        worker = worker_router.worker
+        worker.stop()
+        if worker.thread and worker.thread.is_alive():
+            import asyncio
+            await asyncio.to_thread(worker.thread.join, 10)
 
 
 app = FastAPI(

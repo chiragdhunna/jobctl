@@ -53,7 +53,7 @@ BG_VOID = "#0a0d0a"
 BG_PANEL = "#12160f"
 BORDER_DIM = "#262b22"
 TEXT_PRIMARY = "#d8dcd1"
-TEXT_DIM = "#6b7264"
+TEXT_DIM = "#959e90"
 ACCENT_AMBER = "#e0a940"
 
 # --- Semantic tokens (same warm family) ---------------------------------------- #
@@ -61,8 +61,8 @@ OK_OLIVE = "#8fae5c"
 WARN_ORANGE = "#d98c3f"
 FAIL_RUST = "#a35c4a"
 
-FONT_DISPLAY = "'JetBrains Mono', monospace"
-FONT_BODY = "'IBM Plex Mono', monospace"
+FONT_DISPLAY = "'JetBrains Mono', Consolas, monospace"
+FONT_BODY = "'IBM Plex Mono', Consolas, monospace"
 
 STATUS_COLORS = {
     "new": TEXT_DIM,
@@ -96,10 +96,7 @@ STATUS_LABELS = {
 # ------------------------------------------------------------------------------ #
 def inject_theme() -> None:
     """Write fonts + the full stylesheet. Call once at the top of every page."""
-    payload = f"""<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-<style>
+    payload = f"""<style>
 :root {{ --bg-void:{BG_VOID}; --bg-panel:{BG_PANEL}; --border-dim:{BORDER_DIM};
   --text-primary:{TEXT_PRIMARY}; --text-dim:{TEXT_DIM}; --accent-amber:{ACCENT_AMBER}; }}
 .stApp {{ background:{BG_VOID}; color:{TEXT_PRIMARY}; font-family:{FONT_BODY}; }}
