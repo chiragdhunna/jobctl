@@ -16,7 +16,7 @@ from typing import Literal
 
 from filelock import FileLock, Timeout
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select, update
+from sqlalchemy import or_, select, update
 
 from automation import ats_apply
 from backend import config
@@ -76,26 +76,35 @@ def _claim(db, job):
     return attempt
 
 
-def _applications(db, options, settings, stopped, report, cycle_start):
-    validate_start(options)
-    profile = load_profile()
-    totals = {"prepared": 0, "submitted": 0, "review": 0, "eligible": 0}
+def application_candidates(options, settings, *, cycle_start):
+    """Share eligibility rules. Only the pre-search estimate omits source revalidation."""
     sources = [p for p in options.platforms if settings["platform_toggles"].get(p)]
     stmt = select(Job).where(
         Job.status == JobStatus.QUEUED, Job.fit_score >= settings["score_threshold"],
         ~Job.applications.any(Application.status != "not_submitted"),
     )
     if options.mode == "live":
-        stmt = stmt.where(Job.source.in_(sources), Job.last_seen_at >= cycle_start)
+        stmt = stmt.where(Job.source.in_(sources))
+        if cycle_start is not None:
+            stmt = stmt.where(Job.last_seen_at >= cycle_start)
     else:
         stmt = stmt.where(~Job.resume_versions.any())
     stmt = stmt.order_by(Job.fit_score.desc(), Job.posted_at.desc(), Job.id.desc())
-    from sqlalchemy import or_
     now = utcnow()
     window = Job.posted_at <= now
     if options.max_age_hours:
         window &= Job.posted_at >= now - dt.timedelta(hours=options.max_age_hours)
     stmt = stmt.where(or_(window, Job.posted_at.is_(None)) if options.include_undated else window)
+    return stmt
+
+
+def _applications(db, options, settings, stopped, report, cycle_start):
+    validate_start(options)
+    if options.mode == "live" and cycle_start is None:
+        raise ValueError("Live mode requires a fresh source check.")
+    profile = load_profile()
+    totals = {"prepared": 0, "submitted": 0, "review": 0, "eligible": 0}
+    stmt = application_candidates(options, settings, cycle_start=cycle_start)
     jobs = db.scalars(stmt.limit(options.cap)).all()
     totals["eligible"] = len(jobs)
     with ExitStack() as stack:

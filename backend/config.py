@@ -13,6 +13,8 @@ the scorer / resume tailor / answer generator share one accessor.
 
 from __future__ import annotations
 
+from copy import deepcopy
+from functools import lru_cache
 import json
 import os
 from pathlib import Path
@@ -142,12 +144,18 @@ _VALID_PROVIDERS = ("auto", "gemini", "ollama", "openai", "anthropic")
 # --------------------------------------------------------------------------- #
 # Loaders                                                                      #
 # --------------------------------------------------------------------------- #
+@lru_cache(maxsize=1)
+def _parse_keywords(text: str) -> Dict[str, Any]:
+    return yaml.safe_load(text) or {}
+
+
 def load_keywords() -> Dict[str, Any]:
-    """Parse config/keywords.yaml (returns {} if missing)."""
-    if KEYWORDS_PATH.exists():
-        with open(KEYWORDS_PATH, "r", encoding="utf-8") as f:
-            return yaml.safe_load(f) or {}
-    return {}
+    """Reparse only when the YAML changes. Callers may modify their own copy."""
+    try:
+        text = KEYWORDS_PATH.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return {}
+    return deepcopy(_parse_keywords(text))
 
 
 def load_base_resume_data() -> Dict[str, Any]:

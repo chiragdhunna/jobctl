@@ -162,7 +162,7 @@ def test_profile_round_trip_and_confirmation(page):
     original = profile.load_profile()
     page.goto(page.url + "CV_Studio")
     page.click("#edit")
-    page.locator("#profile button[type=submit], #profile > button.primary").click()
+    page.click("#profile > button.primary")
     expect(page.locator("dialog")).to_be_hidden()
     assert profile.load_profile() == original
     page.click("#edit")
@@ -179,10 +179,25 @@ def test_live_mode_requires_consent_and_resets_on_changes(page):
     page.click("#run")
     expect(page.locator("#mode")).to_have_value("discover")
     page.select_option("#mode", "live")
+    expect(page.locator("#estimate")).to_contain_text("0 saved jobs qualify")
     expect(page.locator("#begin")).to_be_disabled()
     page.check("#approve")
     expect(page.locator("#begin")).to_be_enabled()
     page.select_option("#window", "720")
+    expect(page.locator("#estimate")).to_contain_text("1 saved job qualifies")
     expect(page.locator("#begin")).to_be_disabled()
+    page.uncheck("#greenhouse")
+    expect(page.locator("#estimate")).to_contain_text("0 saved jobs qualify")
     page.select_option("#mode", "preview")
     expect(page.locator("#approve")).not_to_be_checked()
+    expect(page.locator("#estimate")).to_contain_text("1 saved job qualifies")
+
+
+def test_reading_settings_reuses_yaml_without_stale_values(tmp_path, monkeypatch):
+    path = tmp_path / "keywords.yaml"
+    path.write_text("target_roles: [Engineer]")
+    monkeypatch.setattr(config, "KEYWORDS_PATH", path)
+    config.load_keywords()["target_roles"].clear()
+    assert config.load_keywords()["target_roles"] == ["Engineer"]
+    path.write_text("target_roles: [Designer]")
+    assert config.load_keywords()["target_roles"] == ["Designer"]

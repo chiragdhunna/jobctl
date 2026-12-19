@@ -18,13 +18,13 @@ from backend.profile import load_profile
 from backend.routers.settings import effective_settings
 from backend.scoring.matching import rank_jobs
 from backend.scrapers.base import posting_time
-from scheduler.runner import Options, worker
+from scheduler.runner import Options, application_candidates, worker
 
 router = APIRouter(prefix="/worker", tags=["worker"])
 
 
 @router.get("")
-def overview(db: Session = Depends(get_db)):
+def overview(db: Session = Depends(get_db), brief: bool = False):
     settings = effective_settings(db)
     companies = config.ats_companies()
     counts = dict(db.execute(select(Job.status, func.count(Job.id)).group_by(Job.status)).all())
@@ -37,11 +37,23 @@ def overview(db: Session = Depends(get_db)):
         "recent_matches": recent,
         **worker.status(), "counts": counts, "threshold": settings["score_threshold"],
         "interval": settings["run_interval_minutes"], "cap": Options().cap,
-        "verified": load_profile()["verified"], "roles": config.target_roles(),
-        "locations": config.target_locations(), "dry_run": config.AUTOMATION_DRY_RUN,
+        "verified": load_profile()["verified"], "dry_run": config.AUTOMATION_DRY_RUN,
+        **({} if brief else {"roles": config.target_roles(), "locations": config.target_locations()}),
         "portals": [key for key in PORTALS if settings["platform_toggles"].get(key)
                     and companies.get(key)],
     }
+
+
+@router.post("/estimate")
+def estimate(payload: Options, db: Session = Depends(get_db)):
+    """Count existing matches only. No external calls, worker start or reservations."""
+    if payload.mode == "discover":
+        raise HTTPException(422, "Search-only mode has no application batch.")
+    stmt = application_candidates(payload, effective_settings(db), cycle_start=None)
+    count = db.scalar(select(func.count()).select_from(
+        stmt.with_only_columns(Job.id).order_by(None).subquery()
+    ))
+    return {"eligible": count, "batch": min(count, payload.cap)}
 
 
 @router.post("/start")

@@ -1,4 +1,4 @@
-"""CV Studio. The browser can request a one-off packet or save one for a real job."""
+"""My CV. The browser can request a one-off packet or save one for a real job."""
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ def _private(response: Response):
     response.headers["Cache-Control"] = "no-store"
 
 
-router = APIRouter(prefix="/studio", tags=["CV Studio"], dependencies=[Depends(_private)])
+router = APIRouter(prefix="/studio", tags=["My CV"], dependencies=[Depends(_private)])
 
 
 def _profile() -> dict:

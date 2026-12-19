@@ -15,18 +15,23 @@ function cycleDetails(cycle) {
     <p>${cycle.matching?.scored ?? 0} scored · ${cycle.matching?.queued ?? 0} matches
     ${stats ? ` · ${stats.prepared} prepared · ${stats.submitted} submitted · ${stats.review} for review` : ""}</p>
     ${Object.entries(results).map(([key,v]) => `<div class="row"><strong>${esc(key)}</strong>
-      <span>${Number(v.found||0)} found · ${Number(v.new||0)} new · ${Number(v.errors||0)} errors</span></div>`).join("")}
+      <span>${v.skipped ? esc(v.skipped) : v.error ? "Error · " + esc(v.error) :
+        `${Number(v.found||0)} found · ${Number(v.new||0)} new${v.warnings?.length ? " · " + v.warnings.length + " warnings" : ""}`}</span></div>`).join("")}
     </div></details>`;
 }
 
 function renderStatus(s, refresh) {
   const active = s.running;
   const running = active && !s.stopping;
-  const name = s.stopping ? "Stopping…" : active ? modes[s.mode] : "Search stopped";
+  const name = s.stopping ? "Stopping…" : active ? modes[s.mode] :
+    s.stage === "finished" ? "Search complete" : "Search stopped";
   const live = active && s.mode === "live";
-  const pace = s.next_run ? "Next search " + when(s.next_run) :
-    active ? "Current step · " + s.stage : s.latest?.message || "Start a search to check for new postings.";
-  const detail = live ? `Submissions enabled · Up to ${s.options.cap} per search` :
+  const batch = s.last_cycle?.applications;
+  const result = batch ? `${batch.prepared} prepared · ${batch.submitted} submitted · ${batch.review} for review` :
+    s.last_cycle?.matching ? `${s.last_cycle.matching.scored} jobs scored.` : "";
+  const pace = s.next_run && running ? "Next search " + when(s.next_run) :
+    active ? "Latest step · " + s.stage : s.latest?.message || result || "Start a search to check for new postings.";
+  const detail = live ? `Submissions enabled · Up to ${s.options.cap} per search.` :
     active && s.mode === "preview" ? "Preparing files only. Nothing will be sent." : "Auto-apply is off.";
   const html = `<div><strong class="${live?"live":running?"on":""}">${esc(name)}</strong>
     <p>${esc(detail)} ${esc(pace)}</p></div>
@@ -57,9 +62,11 @@ export async function refreshStatus(onChange) {
   if (pending) return pending;
   pending = (async () => {
     try {
-      const next = await api("/worker");
-      const changed = state.counts && (state.last_cycle?.run_id !== next.last_cycle?.run_id ||
+      const next = await api("/worker?brief=true");
+      const changed = !$("#offline").hidden || state.counts && (
+        state.last_cycle?.run_id !== next.last_cycle?.run_id ||
         JSON.stringify(state.counts) !== JSON.stringify(next.counts) || state.verified !== next.verified);
+      for (const key of Object.keys(state)) delete state[key];
       Object.assign(state,next);
       $("#offline").hidden = true;
       $("#activity").hidden = false;
@@ -86,7 +93,8 @@ function runDialog(refresh) {
       <div class="pair"><label>Posting age<select id="window">${ageOptions(168)}</select></label>
       ${field("cap","Maximum per run",state.cap,'type="number" min="1" max="100" required')}</div>
       ${check("undated","Include jobs without a posting date")}
-      <small id="window-note"></small>
+      <small>Minimum fit ${state.threshold}/100. These settings are separate from your list filters.</small>
+      <div class="entry" role="status" id="estimate"></div>
       <div id="live" class="stack" hidden>
         <h3>Enabled portals</h3><div class="grid" id="portals">${state.portals.map(p=>check(p,p,true)).join("")}</div>
         <p class="danger">This mode can submit applications to employers. It only uses jobs seen again during this run. Unknown questions require review.</p>
@@ -95,6 +103,35 @@ function runDialog(refresh) {
     </div>
     <p id="block" class="error"></p>
     <button id="begin" class="primary"></button></form>${cycleDetails(state.last_cycle)}`);
+  function options() {
+    const mode = $("#mode").value;
+    const result = {mode, continuous:$("#repeat").checked};
+    if (mode !== "discover") Object.assign(result, {max_age_hours:+$("#window").value,
+      include_undated:$("#undated").checked,cap:+$("#cap").value});
+    if (mode === "live") result.platforms = all("#portals input:checked").map(i=>i.id);
+    return result;
+  }
+  let version = 0;
+  async function estimate() {
+    const ticket = ++version;
+    const output = $("#estimate");
+    const data = options();
+    if (data.mode === "discover" || !$("#cap").checkValidity()) {
+      output.textContent = "";
+      return;
+    }
+    output.textContent = "Checking saved matches…";
+    try {
+      const counts = await api("/worker/estimate", data);
+      if (ticket !== version) return;
+      const detail = data.mode === "live" ? "Availability will be checked again." : "Jobs with saved CVs are excluded.";
+      const count = counts.eligible === 1 ? "1 saved job qualifies." : `${counts.eligible} saved jobs qualify.`;
+      const limit = counts.eligible > counts.batch ? ` Up to ${counts.batch} per run.` : "";
+      output.textContent = `${count}${limit} ${detail} A fresh search may find more.`;
+    } catch {
+      if (ticket === version) output.textContent = "Saved job count unavailable. Check your filters.";
+    }
+  }
   function sync() {
     const mode = $("#mode").value;
     const live = mode === "live";
@@ -112,21 +149,19 @@ function runDialog(refresh) {
     $("#block").hidden = !blocked;
     $("#begin").disabled = !!blocked || (live && !$("#approve").checked);
     $("#begin").textContent = live ? "Start auto-apply" : mode==="discover" ? "Start searching" : "Start preparing";
-    $("#window-note").textContent = `Minimum fit ${state.threshold}/100. ${state.recent_matches} matches were posted in the last 7 days. The Jobs list filters only change what you see.`;
   }
-  $("#run-form").onchange = e => {
-    if (e.target.id !== "approve") $("#approve").checked = false;
+  $("#run-form").oninput = e => {
+    if (e.target.id !== "approve") {
+      $("#approve").checked = false;
+      estimate();
+    }
     sync();
   };
   sync();
   bind("#run-form", async () => {
-    const mode = $("#mode").value;
-    const options = {mode, continuous:$("#repeat").checked};
-    if (mode !== "discover") Object.assign(options, {max_age_hours:+$("#window").value,
-      include_undated:$("#undated").checked,cap:+$("#cap").value});
-    if (mode === "live") Object.assign(options, {confirm:$("#approve").checked,
-      platforms:all("#portals input:checked").map(i=>i.id)});
-    await api("/worker/start",options);
+    const data = options();
+    if (data.mode === "live") data.confirm = $("#approve").checked;
+    await api("/worker/start",data);
     $("dialog").close();
     await refresh();
   },"submit");
