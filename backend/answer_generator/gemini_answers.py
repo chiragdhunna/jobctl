@@ -116,7 +116,10 @@ def generate_answers(
 ) -> Dict[str, str]:
     """Return {question_key: answer}. Raises LLMError / ValueError on failure."""
     if base_resume_data is None:
-        base_resume_data = config.load_base_resume_data()
+        from backend.profile import resume_facts
+        base_resume_data = resume_facts()
+        for field in ("name", "email", "phone", "links"):
+            base_resume_data.pop(field, None)
     q = _normalize_questions(questions)
     prompt = build_answers_prompt(job, base_resume_data, q, max_words)
     raw = generate(prompt, expect_json=True)

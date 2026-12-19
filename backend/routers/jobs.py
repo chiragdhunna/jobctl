@@ -25,7 +25,7 @@ from backend.db import crud
 from backend.db.models import Job, JobStatus, ResumeVersion, utcnow
 from backend.db.session import get_db
 from backend.llm.client import LLMError
-from backend.resume_tailor.latex_engine import tailor_and_store
+from backend.resume_tailor.studio import packet_for_job
 from backend.routers.settings import effective_settings
 from backend.scoring.gemini_scorer import score_and_store
 from backend.scrapers.ats_boards_scraper import run_ats_scrape
@@ -234,24 +234,18 @@ def get_resume_version(rv_id: int, db: Session = Depends(get_db)) -> Dict[str, A
 @router.post("/{job_id}/resume")
 def generate_resume_for_job(
     job_id: int,
-    force_tailor: bool = Query(default=False, description="Bypass RESUME_MODE=base_only and tailor via LLM"),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
-    """Generate (and compile, if a LaTeX engine is installed) a tailored resume."""
+    """Compatibility endpoint for the verified one-page generator."""
     job = crud.get_job(db, job_id)
     if job is None:
-        raise HTTPException(status_code=404, detail="Job not found")
+        raise HTTPException(404, "Job not found")
     try:
-        rv = tailor_and_store(db, job, force_tailor=force_tailor)
-    except LLMError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
-    return {
-        "resume_version_id": rv.id,
-        "job_id": job_id,
-        "compiled": bool(rv.pdf_path),
-        "pdf_path": rv.pdf_path,
-        "tex_chars": len(rv.tex_content or ""),
-    }
+        packet = packet_for_job(db, job)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return {"resume_version_id": packet["resume_version_id"], "job_id": job_id,
+            "compiled": True, "pdf_path": packet["pdf_path"], "tex_chars": 0}
 
 
 @router.post("/{job_id}/answers")

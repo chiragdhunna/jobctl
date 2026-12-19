@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from backend.db.session import get_db
 from backend.db.models import AgentRun, AgentStep, Suggestion, CompanyResearch
-from backend.agents.orchestrator import AgentOrchestrator
+from scheduler.runner import worker, Options
 from backend.agents.research_agent import research_company
 
 router = APIRouter(prefix="/agents", tags=["agents"])
@@ -20,9 +20,10 @@ router = APIRouter(prefix="/agents", tags=["agents"])
 @router.post("/run")
 def trigger_agent_run(db: Session = Depends(get_db)) -> Dict[str, Any]:
     """Trigger an autonomous agent pipeline cycle."""
-    orch = AgentOrchestrator(db)
-    result = orch.run_pipeline_cycle()
-    return {"status": "success", "summary": result}
+    try:
+        return {"status": "started", "summary": worker.start(Options(continuous=False))}
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
 
 
 @router.get("/runs")
@@ -99,6 +100,6 @@ def review_suggestion(suggestion_id: int, req: ReviewRequest, db: Session = Depe
     return {"status": "success", "suggestion_id": suggestion_id, "new_status": sug.status}
 
 
-@router.get("/research/{company_name}")
+@router.post("/research/{company_name}")
 def get_company_profile(company_name: str, db: Session = Depends(get_db)) -> Dict[str, Any]:
     return research_company(db, company_name)

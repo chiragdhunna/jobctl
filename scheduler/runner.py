@@ -1,252 +1,296 @@
-"""End-to-end scheduler loop — DISCOVER and SCORE (the owner applies).
+"""Shared discovery, matching, preparation and application pipeline.
 
-Every ``run_interval_minutes`` (read live from the settings table so dashboard
-changes take effect) it runs:
-
-    scrape ATS boards -> scrape web-wide boards -> discover on LinkedIn/Indeed
-    (browser, if toggled + logged in) -> score everything new
-
-Jobs scoring at/above the threshold surface as ⭐ Recommended in the dashboard,
-where the owner opens the posting, downloads a tailored resume, applies, and
-ticks it off. Nothing is auto-submitted.
-
-Run standalone:
-    python -m scheduler.runner            # blocking loop (used by run.sh)
-    python -m scheduler.runner --once     # run one cycle and exit
+The standalone CLI is discovery-only. Start live sessions from the local API
+so a stop command and a browser share exactly one process.
 """
-
 from __future__ import annotations
 
+import argparse
+import datetime as dt
+import json
 import logging
+import threading
+from contextlib import ExitStack
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Literal
 
-from apscheduler.schedulers.background import BackgroundScheduler
-from apscheduler.schedulers.blocking import BlockingScheduler
+from filelock import FileLock, Timeout
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import select, update
 
+from automation import ats_apply
 from backend import config
 from backend.db import crud
-from backend.db.models import JobSource
-from backend.db.session import SessionLocal, init_db
+from backend.db.models import AgentRun, AgentStep, Application, Job, JobStatus, utcnow
+from backend.db.session import DB_PATH, SessionLocal, init_db
+from backend.profile import load_profile
+from backend.resume_tailor.studio import packet_for_job
 from backend.routers.settings import effective_settings
-from backend.scoring.gemini_scorer import score_new_jobs
+from backend.scoring.matching import rank_jobs, within_window
 from backend.scrapers.ats_boards_scraper import run_ats_scrape
 from backend.scrapers.web_boards_scraper import run_web_scrape
 
-logger = logging.getLogger("jobctl.scheduler")
-
-JOB_ID = "pipeline"
-_scheduler = None  # set when the loop starts, used for live rescheduling
+logger = logging.getLogger("jobctl.worker")
 
 
-# --------------------------------------------------------------------------- #
-# Logging                                                                      #
-# --------------------------------------------------------------------------- #
-def _setup_logging() -> None:
-    log_dir = Path(config.BASE_DIR) / "logs"
-    log_dir.mkdir(parents=True, exist_ok=True)
-    log_path = log_dir / "scheduler.log"
-    root = logging.getLogger("jobctl")
-    root.setLevel(logging.INFO)
-    if not any(isinstance(h, logging.StreamHandler) and not isinstance(h, logging.FileHandler)
-               for h in root.handlers):
-        console = logging.StreamHandler()
-        console.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
-        root.addHandler(console)
-    if not any(getattr(h, "_sched_file", None) == str(log_path) for h in root.handlers):
-        fh = logging.FileHandler(log_path)
-        fh.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
-        fh._sched_file = str(log_path)  # type: ignore[attr-defined]
-        root.addHandler(fh)
+class Options(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    mode: Literal["discover", "preview", "live"] = "discover"
+    continuous: bool = True
+    max_age_hours: int = Field(168, ge=0, le=87600)
+    include_undated: bool = False
+    platforms: list[Literal["greenhouse", "lever", "ashby", "workday"]] = Field(
+        default_factory=lambda: list(ats_apply.PORTALS))
+    cap: int = Field(default_factory=lambda: max(1, min(config.MAX_APPLICATIONS_PER_RUN, 100)), ge=1, le=100)
+    confirm: bool = False
 
 
-# --------------------------------------------------------------------------- #
-# Pipeline                                                                     #
-# --------------------------------------------------------------------------- #
-def _stage(summary: Dict[str, Any], name: str, fn) -> None:
-    """Run one pipeline stage, capturing its result or error into the summary."""
-    try:
-        summary[name] = fn()
-    except Exception as exc:  # noqa: BLE001 - one stage must not kill the cycle
-        logger.exception("Pipeline stage '%s' failed", name)
-        summary[name] = {"error": str(exc)}
+def validate_start(options):
+    if options.mode == "live":
+        if config.AUTOMATION_DRY_RUN or not options.confirm:
+            raise ValueError("Live mode requires AUTOMATION_DRY_RUN=false and explicit submission approval.")
+        if not options.platforms:
+            raise ValueError("Select at least one supported portal.")
+    if options.mode != "discover" and not load_profile().get("verified"):
+        raise ValueError("Confirm your details in CV Studio before preparing applications.")
 
 
-def run_pipeline_cycle(db=None) -> Dict[str, Any]:
-    own_db = db is None
-    if own_db:
-        db = SessionLocal()
-    summary: Dict[str, Any] = {}
-    try:
-        settings = effective_settings(db)
-        toggles = settings.get("platform_toggles", {})
-        source_toggles = settings.get("source_toggles", {})
-        logger.info("=== Pipeline cycle start (platforms=%s, sources=%s, threshold=%s) ===",
-                    toggles, source_toggles, settings.get("score_threshold"))
+def cycle_lock():
+    return FileLock(str(Path(DB_PATH).expanduser().resolve()) + ".lock", timeout=0)
 
-        # ATS gating uses platform toggles (greenhouse/lever/...) AND source
-        # toggles (smartrecruiters/recruitee) — merge so scraper.source resolves.
-        ats_toggles = {**toggles, **source_toggles}
 
-        # 1) Scrape ATS boards (Greenhouse/Lever/Ashby/Workday/SmartRecruiters/Recruitee).
-        _stage(summary, "scrape", lambda: run_ats_scrape(db, platform_toggles=ats_toggles))
+def _claim(db, job):
+    """Reserve before any external side effect. Crashes leave a review record."""
+    existing = select(Application.id).where(Application.job_id == job.id).exists()
+    changed = db.execute(update(Job).where(
+        Job.id == job.id, Job.status == JobStatus.QUEUED, ~existing
+    ).values(status=JobStatus.NEEDS_REVIEW))
+    if changed.rowcount != 1:
+        db.rollback()
+        return None
+    attempt = crud.create_application(
+        db, job_id=job.id, platform_response_notes="Interrupted or in progress. Verify before retrying."
+    )
+    db.commit()
+    return attempt
 
-        # 2) Scrape web-wide public job boards (per-source toggles).
-        _stage(summary, "web", lambda: run_web_scrape(db, source_toggles=source_toggles))
 
-        # 3) Discover on LinkedIn / Indeed (browser session, no applying).
-        if toggles.get(JobSource.LINKEDIN):
-            from automation.linkedin_apply import discover_jobs as discover_linkedin
-            _stage(summary, "linkedin_discover", lambda: discover_linkedin(db))
-        if toggles.get(JobSource.INDEED):
-            from automation.indeed_apply import discover_jobs as discover_indeed
-            _stage(summary, "indeed_discover", lambda: discover_indeed(db))
+def _applications(db, options, settings, stopped, report, cycle_start):
+    validate_start(options)
+    profile = load_profile()
+    totals = {"prepared": 0, "submitted": 0, "review": 0, "eligible": 0}
+    sources = [p for p in options.platforms if settings["platform_toggles"].get(p)]
+    stmt = select(Job).where(
+        Job.status == JobStatus.QUEUED, Job.fit_score >= settings["score_threshold"],
+        ~Job.applications.any(),
+    )
+    if options.mode == "live":
+        stmt = stmt.where(Job.source.in_(sources), Job.last_seen_at >= cycle_start)
+    else:
+        stmt = stmt.where(~Job.resume_versions.any())
+    stmt = stmt.order_by(Job.fit_score.desc(), Job.posted_at.desc(), Job.id.desc())
+    jobs = [job for job in db.scalars(stmt) if within_window(job, options.max_age_hours, options.include_undated)]
+    totals["eligible"] = len(jobs)
+    with ExitStack() as stack:
+        context = None
+        for job in jobs[:options.cap]:
+            if stopped():
+                break
+            if load_profile() != profile:
+                raise ValueError("Profile changed. Restart with the new details.")
+            report("preparation", {"job_id": job.id, "title": job.title, "company": job.company})
+            live = options.mode == "live"
+            attempt = _claim(db, job) if live else None
+            if live and attempt is None:
+                continue
+            page = None
+            try:
+                packet = packet_for_job(db, job, profile)
+                totals["prepared"] += 1
+                if not live:
+                    report("preview", {"job_id": job.id, "resume_id": packet["resume_version_id"]})
+                    continue
+                attempt.resume_version_id = packet["resume_version_id"]
+                db.commit()
+                if stopped() or not ats_apply.portal_url(job):
+                    raise ats_apply.Review("Stopped or unsupported application link")
+                if context is None:
+                    from playwright.sync_api import sync_playwright
+                    pw = stack.enter_context(sync_playwright())
+                    context = ats_apply.open_context(pw)
+                    stack.callback(context.close)
+                report(job.source, {"job_id": job.id, "stage": "checking form"})
+                page = context.new_page()
+                note = ats_apply.submit(page, job, packet, profile, stopped)
+                attempt.status = "submitted"
+                job.status = JobStatus.APPLIED
+                totals["submitted"] += 1
+            except ats_apply.Review as exc:
+                note = str(exc)
+            except Exception as exc:
+                db.rollback()
+                note = f"{type(exc).__name__}. Check the posting and application history manually."
+                logger.warning("Job %s requires review (%s)", job.id, type(exc).__name__)
+            finally:
+                if page is not None:
+                    try:
+                        page.close()
+                    except Exception:
+                        pass
+            if attempt:
+                attempt.platform_response_notes = note
+                if attempt.status == "submitted":
+                    attempt.submitted_at = utcnow()
+                else:
+                    totals["review"] += 1
+                db.commit()
+            else:
+                totals["review"] += 1
+            report(job.source, {"job_id": job.id, "result": note})
+    return totals
 
-        # 4) Score everything new — high scorers become ⭐ Recommended.
-        _stage(summary, "score", lambda: score_new_jobs(db))
 
-        # 5) OPTIONAL: generate outreach DRAFTS for recommended/applied jobs.
-        #    Generation stopping at "draft ready in the dashboard" is the FINAL
-        #    automated step — nothing is ever sent by the system.
-        outreach_cfg = config.outreach_settings()
-        if outreach_cfg["enabled"]:
-            _stage(summary, "outreach_drafts", lambda: _generate_outreach_drafts(db, outreach_cfg))
+def _drafts(db, cfg, stopped):
+    from backend.routers.outreach import generate_outreach_for_job
 
-        logger.info("=== Pipeline cycle summary === %s", _condense(summary))
-    finally:
-        if own_db:
-            db.close()
+    count = 0
+    for job in crud.list_jobs(db, statuses=cfg["generate_for_status"], limit=500):
+        if stopped() or count >= cfg["max_per_cycle"]:
+            break
+        if not crud.list_outreach_drafts(db, job.id):
+            generate_outreach_for_job(db, job)
+            count += 1
+    return {"drafted": count}
+
+
+def run_pipeline_cycle(db=None, *, options=None, stopped=lambda: False, progress=None):
+    options = options or Options(continuous=False)
+    validate_start(options)
+    with ExitStack() as stack:
+        stack.enter_context(cycle_lock())
+        if db is None:
+            db = stack.enter_context(SessionLocal())
+        db.execute(update(AgentRun).where(AgentRun.status == "running", AgentRun.graph_name.like("worker/%"))
+                   .values(status="interrupted", finished_at=utcnow()))
+        run = AgentRun(graph_name=f"worker/{options.mode}")
+        db.add(run)
+        db.commit()
+        summary = {"run_id": run.id}
+
+        def report(name, result):
+            if progress:
+                progress(name, result)
+            logger.info("Run %s %s %s", run.id, name, result)
+            db.add(AgentStep(run_id=run.id, node_name=name, output_json=json.dumps(result)))
+            db.commit()
+
+        def stage(name, fn):
+            if stopped():
+                return
+            report(name, {"status": "started"})
+            summary[name] = fn()
+            report(name, summary[name])
+
+        try:
+            settings = effective_settings(db)
+            platforms = settings["platform_toggles"]
+            sources = settings["source_toggles"]
+            stage("company boards", lambda: run_ats_scrape(
+                db, {**platforms, **sources}, stopped=stopped, progress=report))
+            if platforms.get("web_boards", True):
+                stage("web boards", lambda: run_web_scrape(db, sources, stopped=stopped, progress=report))
+            stage("matching", lambda: rank_jobs(db, refresh=True, stopped=stopped))
+            if options.mode != "discover":
+                stage("applications", lambda: _applications(db, options, settings, stopped, report, run.started_at))
+            cfg = config.outreach_settings()
+            if cfg["enabled"] and load_profile()["verified"]:
+                stage("outreach drafts", lambda: _drafts(db, cfg, stopped))
+            run.status = "stopped" if stopped() else "success"
+        except Exception as exc:
+            db.rollback()
+            run.status = "failed"
+            report("failed", {"error": type(exc).__name__})
+            raise
+        finally:
+            run.finished_at = utcnow()
+            db.commit()
     return summary
 
 
-def _generate_outreach_drafts(db, cfg: Dict[str, Any]) -> Dict[str, Any]:
-    """Draft outreach messages for jobs that don't have any yet. DRAFT-ONLY.
-
-    Caps LLM cost via max_per_cycle; stops the batch early on provider outage
-    (same pattern as scoring). Never sends anything.
-    """
-    from backend.llm.client import LLMError
-    from backend.routers.outreach import generate_outreach_for_job
-
-    statuses = cfg.get("generate_for_status") or ["queued", "applied"]
-    cap = int(cfg.get("max_per_cycle", 5))
-    jobs = crud.list_jobs(db, statuses=statuses, limit=500)
-    result = {"generated": 0, "skipped_existing": 0}
-    for job in jobs:
-        if result["generated"] >= cap:
-            break
-        if crud.list_outreach_drafts(db, job.id):
-            result["skipped_existing"] += 1
-            continue
-        try:
-            generate_outreach_for_job(db, job)
-            result["generated"] += 1
-        except LLMError as exc:
-            logger.error("LLM unavailable while drafting outreach (%s) — stopping this batch.", exc)
-            result["llm_error"] = str(exc)
-            break
-        except Exception:  # noqa: BLE001 — one bad job must not kill the stage
-            logger.exception("Outreach drafting failed for job %s", job.id)
-    return result
+def _interval():
+    with SessionLocal() as db:
+        return max(1, int(effective_settings(db)["run_interval_minutes"]))
 
 
-def _condense(summary: Dict[str, Any]) -> Dict[str, Any]:
-    """Compact view: jobs found across sources, newly stored, scored, recommended."""
-    found = 0
-    new = 0
-    for stage_key in ("scrape", "web"):
-        stage = summary.get(stage_key)
-        if isinstance(stage, dict):
-            for v in stage.values():
-                if isinstance(v, dict):
-                    found += v.get("found", 0)
-                    new += v.get("new", 0)
-    for stage_key in ("linkedin_discover", "indeed_discover"):
-        stage = summary.get(stage_key)
-        if isinstance(stage, dict):
-            found += stage.get("discovered", 0)
-            new += stage.get("new", 0)
-    score = summary.get("score", {}) if isinstance(summary.get("score"), dict) else {}
-    return {
-        "jobs_found": found,
-        "new_jobs": new,
-        "scored": score.get("scored", 0),
-        "recommended": score.get("queued", 0),
-    }
+class Worker:
+    """One coordinator per local API. Starting the API never arms live mode."""
+    def __init__(self):
+        self.lock = threading.RLock()
+        self.cancel = threading.Event()
+        self.thread = None
+        self.state = {"stage": "idle", "mode": "off"}
+
+    def status(self):
+        with self.lock:
+            running = self.thread is not None and self.thread.is_alive()
+            return dict(self.state, running=running, stopping=running and self.cancel.is_set())
+
+    def start(self, options):
+        with self.lock:
+            if self.status()["running"]:
+                raise ValueError("A worker is already running.")
+            validate_start(options)
+            self.cancel.clear()
+            self.state = dict(mode=options.mode, stage="starting", options=options.model_dump(exclude={"confirm"}))
+            self.thread = threading.Thread(target=self._loop, args=(options,), name="jobctl-worker", daemon=True)
+            self.thread.start()
+            return self.status()
+
+    def stop(self):
+        self.cancel.set()
+        return self.status()
+
+    def _progress(self, name, result):
+        with self.lock:
+            self.state.update(stage=name, latest=result, updated_at=utcnow().isoformat(), next_run=None)
+
+    def _loop(self, options):
+        while not self.cancel.is_set():
+            try:
+                result = run_pipeline_cycle(options=options, stopped=self.cancel.is_set, progress=self._progress)
+                with self.lock:
+                    self.state["last_cycle"] = result
+                if not options.continuous:
+                    break
+                minutes = _interval()
+                with self.lock:
+                    self.state.update(stage="waiting", next_run=(utcnow() + dt.timedelta(minutes=minutes)).isoformat())
+                self.cancel.wait(minutes * 60)
+            except Timeout:
+                self._progress("blocked", {"message": "Another process owns the pipeline. Stop it and restart."})
+                return
+            except Exception as exc:
+                logger.exception("Worker stopped after %s", type(exc).__name__)
+                self._progress("failed", {"error": type(exc).__name__, "message": "Review Agent Activity and restart."})
+                return
+        self._progress("stopped" if self.cancel.is_set() else "finished", {})
 
 
-# --------------------------------------------------------------------------- #
-# Scheduling                                                                   #
-# --------------------------------------------------------------------------- #
-def _current_interval() -> int:
-    db = SessionLocal()
-    try:
-        return int(crud.get_setting(
-            db, "run_interval_minutes", config.keywords_defaults()["run_interval_minutes"]
-        ))
-    finally:
-        db.close()
+worker = Worker()
 
 
-def _cycle_and_maybe_reschedule() -> None:
-    run_pipeline_cycle()
-    # Live-apply interval changes made from the dashboard.
-    if _scheduler is not None:
-        try:
-            desired = _current_interval()
-            job = _scheduler.get_job(JOB_ID)
-            current = getattr(getattr(job, "trigger", None), "interval", None)
-            current_min = int(current.total_seconds() // 60) if current else None
-            if current_min is not None and desired != current_min:
-                logger.info("Run interval changed %s -> %s min; rescheduling.", current_min, desired)
-                _scheduler.reschedule_job(JOB_ID, trigger="interval", minutes=desired)
-        except Exception:  # noqa: BLE001
-            logger.debug("interval reschedule check failed", exc_info=True)
-
-
-def start(blocking: bool = True, run_now: bool = True):
-    """Start the scheduler. Blocking by default (used by run.sh)."""
-    global _scheduler
-    _setup_logging()
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--once", action="store_true")
+    args = parser.parse_args()
+    logging.basicConfig(level=logging.INFO)
     init_db()
-    interval = _current_interval()
-    logger.info("Starting scheduler: pipeline every %s minute(s). Active LLM provider: %s",
-                interval, config.active_provider_name())
-
-    _scheduler = BlockingScheduler() if blocking else BackgroundScheduler()
-    _scheduler.add_job(
-        _cycle_and_maybe_reschedule,
-        trigger="interval",
-        minutes=interval,
-        id=JOB_ID,
-        max_instances=1,
-        coalesce=True,
-        replace_existing=True,
-    )
-    if run_now:
-        # Fire the first cycle almost immediately.
-        from datetime import datetime, timedelta
-
-        _scheduler.add_job(
-            _cycle_and_maybe_reschedule,
-            trigger="date",
-            run_date=datetime.now() + timedelta(seconds=3),
-            id=f"{JOB_ID}_kickoff",
-            replace_existing=True,
-        )
-    _scheduler.start()
-    return _scheduler
-
-
-if __name__ == "__main__":  # pragma: no cover
-    import sys
-
-    _setup_logging()
-    if "--once" in sys.argv:
-        init_db()
-        print(_condense(run_pipeline_cycle()))
-    else:
-        try:
-            start(blocking=True, run_now=True)
-        except (KeyboardInterrupt, SystemExit):
-            logger.info("Scheduler stopped.")
+    worker.start(Options(continuous=not args.once))
+    try:
+        while worker.thread.is_alive():
+            worker.thread.join(1)
+    except KeyboardInterrupt:
+        worker.stop()
+        worker.thread.join()
+    if worker.status()["stage"] in ("failed", "blocked"):
+        raise SystemExit(1)

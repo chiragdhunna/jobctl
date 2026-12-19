@@ -12,7 +12,7 @@ inject_theme()
 page_header(
     "Agent Activity",
     cmd="jobctl agents run && jobctl traces",
-    subtitle="Inspect autonomous agent execution runs, reasoning steps, and tool calls.",
+    subtitle="Inspect source counts, match results and application events for each run.",
 )
 
 col1, col2 = st.columns([3, 1])
@@ -23,7 +23,7 @@ with col2:
         with st.spinner("Running agent orchestrator cycle..."):
             try:
                 res = api.run_agents()
-                st.success(f"Agent run complete: {res.get('summary')}")
+                st.success(f"Worker started: {res.get('summary')}")
                 st.rerun()
             except api.APIError as exc:
                 st.error(str(exc))

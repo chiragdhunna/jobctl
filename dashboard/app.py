@@ -1,110 +1,106 @@
-"""jobctl dashboard — home / command center.
-
-Run with:  streamlit run dashboard/app.py
-(The backend must be running; set BACKEND_URL if it isn't on localhost:8000.)
-"""
-
-from __future__ import annotations
-
-from collections import Counter
-
+"""Local control center. The live indicator only polls lightweight SQL aggregates."""
 import streamlit as st
 
 import api_client as api
 from theme import inject_theme, page_header
 
-st.set_page_config(page_title="jobctl", page_icon="▮", layout="wide")
+st.set_page_config(page_title="jobctl · Control center", page_icon="▮", layout="wide")
 inject_theme()
+page_header("jobctl", cmd="search · match · apply", subtitle="Control your job search and see exactly what the worker is doing.")
 
-page_header(
-    "overview",
-    cmd="pipeline status && llm status",
-    subtitle="Discover roles everywhere, score them against your resume, act on the best fits fast.",
-)
 
-# --- Backend health -------------------------------------------------------- #
+@st.fragment(run_every=5)
+def monitor():
+    try:
+        info = api._req("GET", "/worker", timeout=4)
+    except api.APIError as exc:
+        st.error(str(exc))
+        return
+    counts = info["counts"]
+    active = info["running"]
+    with st.container(border=True):
+        left, right = st.columns([4, 1])
+        badge = "STOPPING" if info["stopping"] else info["mode"].upper() if active else "OFF"
+        left.markdown(f"### {badge} · {info['stage']}")
+        if active and right.button("Stop worker", type="primary", width="stretch"):
+            try:
+                api._req("POST", "/worker/stop")
+                st.rerun()
+            except api.APIError as exc:
+                st.error(str(exc))
+        if info.get("next_run"):
+            st.caption(f"Next cycle at {info['next_run'][:19].replace('T', ' ')} UTC")
+        if info.get("latest"):
+            st.write(info["latest"])
+        if info["stopping"]:
+            st.warning("Waiting for in-flight requests to finish. A submission already sent cannot be withdrawn.")
+        cols = st.columns(5)
+        cols[0].metric("Discovered", sum(counts.values()))
+        for col, key, label in zip(cols[1:], ["new", "queued", "needs_review", "applied"],
+                                   ["Unscored", "Recommended", "Review", "Applied"]):
+            col.metric(label, counts.get(key, 0))
+        if info.get("last_cycle"):
+            with st.expander("Last cycle · sources and outcomes"):
+                st.json(info["last_cycle"])
+
+
 try:
-    api.health()
-    backend_ok = True
+    settings = api._req("GET", "/worker", timeout=5)
 except api.APIError as exc:
-    backend_ok = False
-    st.error(
-        "Can't reach the backend. Start it with "
-        "`uvicorn backend.main:app --port 8000` (or run `./run.sh`).\n\n"
-        f"{exc}"
-    )
+    st.error("Start the local service with python jobctl.py")
+    st.error(str(exc))
+    st.stop()
 
-if backend_ok:
-    col1, col2 = st.columns([2, 1], gap="large")
+monitor()
+if not settings["verified"]:
+    st.info("Review the facts and application answers in CV Studio. You can discover and rank jobs now.")
+st.page_link("pages/8_CV_Studio.py", label="Open CV Studio", icon="📄")
+st.markdown("#### Search preferences")
+st.write(" · ".join(settings["roles"]))
+st.caption(" · ".join(settings["locations"]) + f"  |  Minimum fit {settings['threshold']}  |  Every {settings['interval']} minutes")
+choices = {"Discover and rank": "discover"}
+if settings["verified"]:
+    choices["Prepare PDFs locally"] = "preview"
+    if not settings["dry_run"] and settings["portals"]:
+        choices["Submit eligible applications"] = "live"
+mode = choices[st.radio("Worker mode", list(choices), horizontal=True)]
+if settings["dry_run"]:
+    st.caption("Live mode is locked. Set AUTOMATION_DRY_RUN=false in .env and restart the API to unlock it.")
+a, b = st.columns(2)
+continuous = a.toggle("Repeat until stopped", value=True)
+cap = b.number_input("Applications or PDFs per cycle", 1, 100, settings["cap"], disabled=mode == "discover")
+age = a.number_input("Maximum posting age in hours · 0 for any", 0, 87600, 168, disabled=mode == "discover")
+undated = b.checkbox("Include jobs without a posting date", value=False, disabled=mode == "discover")
+platforms = settings["portals"]
+confirm = False
+if mode == "live":
+    platforms = st.multiselect("Allowed application portals", platforms, default=platforms)
+    st.warning("Live mode can upload personal data and submit forms using your saved profile. Unrecognized forms, verification and unconfirmed submissions go to review.")
+    confirm = st.checkbox("I authorize jobctl to submit eligible applications on these portals for this run.")
+elif mode == "preview":
+    st.caption("Build missing CVs locally. No applications, uploads or messages.")
+else:
+    st.caption("Fetch public listings and rank open jobs locally. The age filter applies to preparation and submission.")
+if st.button("Start worker", type="primary", disabled=mode == "live" and (not confirm or not platforms)):
+    try:
+        api._req("POST", "/worker/start", json=dict(mode=mode, platforms=platforms, confirm=confirm, cap=cap,
+                 max_age_hours=age, include_undated=undated, continuous=continuous))
+        st.rerun()
+    except api.APIError as exc:
+        st.error(str(exc))
 
-    with col1:
-        st.markdown("#### Your pipeline")
-        try:
-            jobs = api.list_jobs(limit=2000)
-            counts = Counter(j["status"] for j in jobs)
-            scored = [j for j in jobs if j.get("fit_score") is not None]
-            strong = sum(1 for j in scored if (j["fit_score"] or 0) >= 85)
-
-            m = st.columns(4)
-            m[0].metric("Discovered", len(jobs))
-            m[1].metric("★ Recommended", counts.get("queued", 0))
-            m[2].metric("Applied", counts.get("applied", 0))
-            m[3].metric("Strong fits (85+)", strong)
-            st.caption(
-                f"{counts.get('scored', 0) + counts.get('queued', 0)} scored · "
-                f"{counts.get('new', 0)} awaiting scoring · "
-                f"{counts.get('skipped', 0)} skipped"
-            )
-        except api.APIError as exc:
-            st.warning(f"Couldn't load jobs: {exc}")
-
-    with col2:
-        st.markdown("#### LLM engine")
-        try:
-            status = api.llm_status()
-            active = status.get("active_provider", "?")
-            st.metric("Active provider", active.upper())
-            gem, oll = status.get("gemini", {}), status.get("ollama", {})
-            st.markdown(
-                f"**Gemini** — {'✅ configured' if gem.get('available') else '❌ not configured'} "
-                f"(`{gem.get('model')}`)"
-            )
-            reach = oll.get("reachable")
-            st.markdown(
-                f"**Ollama** — {'✅ reachable' if reach else '❌ unreachable'} "
-                f"(`{oll.get('model')}`)"
-            )
-            if active == "ollama" and not reach:
-                st.warning(
-                    "Active provider is Ollama but it's not reachable — run "
-                    "`ollama serve` and pull a model, or set GEMINI_API_KEY."
-                )
-        except api.APIError as exc:
-            st.warning(f"Couldn't load LLM status: {exc}")
-
-    st.divider()
-    st.markdown("#### Refresh the pipeline")
-    b1, b2, _ = st.columns([1, 1, 2])
-    with b1:
-        if st.button("🔎 Discover jobs now", width="stretch",
-                     help="Scrape every enabled ATS + web source"):
-            with st.spinner("Scraping ATS boards + web job boards…"):
-                try:
-                    st.success(f"Discovery complete: {api.scrape_now()['summary']}")
-                except api.APIError as exc:
-                    st.error(str(exc))
-    with b2:
-        if st.button("🧮 Score new jobs", width="stretch",
-                     help="Rank every unscored job with the active LLM"):
-            with st.spinner("Scoring via the active LLM…"):
-                try:
-                    st.success(f"Scoring complete: {api.score_new()}")
-                except api.APIError as exc:
-                    st.error(str(exc))
-
-    st.info(
-        "Open **★ Recommended** in the sidebar — best-fit jobs first, with a link "
-        "to each posting, a one-click tailored resume, and a tick to mark what "
-        "you've applied to.",
-        icon="🧭",
-    )
+with st.expander("Add a posting from LinkedIn, Indeed or another site"):
+    st.caption("Paste the original description. Imported jobs stay available for manual submission.")
+    with st.form("posting"):
+        url = st.text_input("HTTPS posting URL")
+        title = st.text_input("Job title")
+        company = st.text_input("Company")
+        location = st.text_input("Location")
+        posted = st.date_input("Date posted, if known", value=None)
+        description = st.text_area("Job description")
+        if st.form_submit_button("Save and rank"):
+            try:
+                st.write(api._req("POST", "/worker/import", json=dict(url=url, title=title, company=company,
+                    location=location, description=description, posted=posted.isoformat() if posted else None)))
+            except api.APIError as exc:
+                st.error(str(exc))

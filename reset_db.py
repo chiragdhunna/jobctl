@@ -61,7 +61,7 @@ def main() -> int:
 
     pdf_count = 0
     if not args.keep_pdfs:
-        from backend.resume_tailor.latex_engine import RESUME_DIR
+        from backend.resume_tailor.studio import RESUME_DIR
         if RESUME_DIR.exists():
             for f in RESUME_DIR.iterdir():
                 if f.is_file():

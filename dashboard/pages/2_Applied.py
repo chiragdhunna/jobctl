@@ -6,6 +6,7 @@ applied) — a real sequence this job actually moved through, not decoration.
 
 from __future__ import annotations
 
+from html import escape
 import pandas as pd
 import streamlit as st
 
@@ -22,7 +23,7 @@ st.set_page_config(page_title="Applied · jobctl", page_icon="▮", layout="wide
 inject_theme()
 
 page_header("applied", cmd="history --applied --by=date",
-            subtitle="Everything you've marked as submitted.")
+            subtitle="Confirmed submissions and attempts that need your review.")
 
 try:
     apps = api.list_applications()
@@ -43,7 +44,7 @@ if "submitted_at" in df.columns:
     df["submitted_at"] = pd.to_datetime(df["submitted_at"], errors="coerce")
 
 m = st.columns(3)
-m[0].metric("Total applied", len(df))
+m[0].metric("Confirmed submissions", int((df["status"] == "submitted").sum()))
 m[1].metric("Companies", df["company"].nunique())
 m[2].metric("Sources used", df["platform"].nunique())
 st.write("")
@@ -78,7 +79,7 @@ for _, row in view.head(50).iterrows():
             ("discovered", True),
             (scored_label, pd.notna(fit) and fit is not None),
             ("tailored", bool(r.get("resume_version_id"))),
-            ("applied", True),
+            ("applied", r.get("status") == "submitted"),
         ])
         st.markdown(trail, unsafe_allow_html=True)
         left, right = st.columns([1.4, 5.6], gap="medium")
@@ -88,14 +89,14 @@ for _, row in view.head(50).iterrows():
         with right:
             when = r["submitted_at"].strftime("%Y-%m-%d") if pd.notna(r.get("submitted_at")) else "—"
             st.markdown(
-                f'<span class="ja-title">{r.get("title")}</span> '
-                f'<span class="ja-meta">·</span> <span class="ja-company">{r.get("company")}</span><br>'
+                f'<span class="ja-title">{escape(str(r.get("title")))}</span> '
+                f'<span class="ja-meta">·</span> <span class="ja-company">{escape(str(r.get("company")))}</span><br>'
                 f'<span class="ja-meta">{when} · via {r.get("platform")}</span> '
                 f'{status_pill(r.get("status", ""))}',
                 unsafe_allow_html=True,
             )
             if r.get("platform_response_notes"):
-                st.markdown(f'<span class="ja-reason">{r["platform_response_notes"]}</span>',
+                st.markdown(f'<span class="ja-reason">{escape(str(r["platform_response_notes"]))}</span>',
                             unsafe_allow_html=True)
             cols = st.columns([1.2, 4])
             if r.get("url"):

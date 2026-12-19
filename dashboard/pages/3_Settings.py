@@ -74,16 +74,10 @@ with st.form("settings_form"):
         min_value=1, value=int(settings.get("run_interval_minutes", 60)),
     )
 
-    st.markdown("**browser sources** — need a logged-in session; discovery only")
     platform_toggles = dict(settings.get("platform_toggles", {}))
-    browser_keys = [k for k in ("linkedin", "indeed") if k in platform_toggles]
     ats_keys = [k for k in ("greenhouse", "lever", "ashby", "workday") if k in platform_toggles]
     new_platform = dict(platform_toggles)
-    if browser_keys:
-        cols = st.columns(len(browser_keys))
-        for col, k in zip(cols, browser_keys):
-            new_platform[k] = col.checkbox(k.title(), value=bool(platform_toggles[k]))
-
+    new_platform["web_boards"] = st.checkbox("Fetch web job boards", value=platform_toggles.get("web_boards", True))
     st.markdown("**company ats sources** — public APIs")
     if ats_keys:
         cols = st.columns(len(ats_keys))
@@ -129,7 +123,7 @@ if c2.button("🧮 Score new jobs", width="stretch"):
         except api.APIError as exc:
             st.error(str(exc))
 
-st.caption("Target roles, locations and company slugs live in `config/keywords.yaml` "
+st.caption("The saved CV determines search titles. Fallback titles, locations and company slugs live in `config/keywords.yaml` "
            "(edit that file and restart to change them).")
 
 st.divider()

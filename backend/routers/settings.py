@@ -80,7 +80,7 @@ def clear_data(payload: ClearDataRequest, db: Session = Depends(get_db)) -> Dict
 
     files_deleted = 0
     if payload.delete_resume_files:
-        from backend.resume_tailor.latex_engine import RESUME_DIR
+        from backend.resume_tailor.studio import RESUME_DIR
 
         if RESUME_DIR.exists():
             for f in RESUME_DIR.iterdir():

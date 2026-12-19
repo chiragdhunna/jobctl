@@ -15,6 +15,7 @@ import logging
 
 from backend.db.session import init_db
 from backend.routers import studio
+from backend.routers import worker as worker_router
 from backend.routers import agents as agents_router
 from backend.routers import applications as applications_router
 from backend.routers import debug as debug_router
@@ -31,7 +32,10 @@ async def lifespan(app: FastAPI):
     )
     # Ensure the schema exists before serving any request.
     init_db()
-    yield
+    try:
+        yield
+    finally:
+        worker_router.worker.stop()
 
 
 app = FastAPI(
@@ -55,6 +59,7 @@ async def local_requests(request: Request, call_next):
 
 
 app.include_router(studio.router)
+app.include_router(worker_router.router)
 app.include_router(settings_router.router)
 app.include_router(jobs_router.router)
 app.include_router(applications_router.router)

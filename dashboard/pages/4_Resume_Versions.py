@@ -31,30 +31,12 @@ job_id = st.selectbox(
     format_func=lambda i: f"#{i} · {job_by_id[i]['title']} — {job_by_id[i]['company']}",
 )
 
-col1, col2 = st.columns(2)
-with col1:
-    if st.button("📄 Tailor a new resume (LLM)", width="stretch"):
-        with st.spinner("Generating + compiling…"):
-            try:
-                res = api.tailor_resume(job_id, force_tailor=True)
-                if res.get("compiled"):
-                    st.success(f"Tailored + compiled — version #{res['resume_version_id']}.")
-                else:
-                    st.warning(
-                        f"Generated LaTeX (version #{res['resume_version_id']}) but it "
-                        "didn't compile — install `tectonic` or `pdflatex` for a PDF."
-                    )
-            except api.APIError as exc:
-                st.error(str(exc))
-with col2:
-    if st.button("📎 Compile base resume", width="stretch",
-                 help="Your untailored base resume — instant, no LLM"):
-        with st.spinner("Compiling base resume…"):
-            try:
-                res = api.tailor_resume(job_id, force_tailor=False)
-                st.success(f"Version #{res['resume_version_id']} ready.")
-            except api.APIError as exc:
-                st.error(str(exc))
+if st.button("Build one-page CV", type="primary"):
+    try:
+        res = api.tailor_resume(job_id)
+        st.success(f"Saved version #{res['resume_version_id']}.")
+    except api.APIError as exc:
+        st.error(str(exc))
 
 st.divider()
 
@@ -78,19 +60,7 @@ for v in versions:
             f'<span class="ja-file dim">· v{v["id"]} · {v["generated_at"][:19]} · {badge}</span>',
             unsafe_allow_html=True,
         )
-        cols = st.columns([1, 1, 3])
         if v.get("compiled"):
-            try:
-                pdf = api.resume_pdf_bytes(v["id"])
-                cols[0].download_button("⬇ Download PDF", data=pdf,
-                                        file_name=f"resume_v{v['id']}.pdf",
-                                        mime="application/pdf", key=f"dl_{v['id']}",
-                                        width="stretch")
-            except api.APIError as exc:
-                cols[0].warning(f"PDF unavailable: {exc}")
-        if cols[1].button("👁 View LaTeX", key=f"tex_{v['id']}", width="stretch"):
-            try:
-                detail = api.get_resume_version(v["id"])
-                st.code(detail.get("tex_content") or "(empty)", language="latex")
-            except api.APIError as exc:
-                st.error(str(exc))
+            st.link_button("Download PDF", api.resume_download_url(v["id"]))
+        if v["tex_chars"] and st.button("View legacy LaTeX", key=f"tex_{v['id']}"):
+            st.code(api.get_resume_version(v["id"])["tex_content"], language="latex")

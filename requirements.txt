@@ -19,7 +19,6 @@ psutil>=5.9,<8
 playwright>=1.44,<2
 streamlit>=1.50,<2
 pandas>=2.2,<3
-APScheduler>=3.10,<4
 
 # Optional Gmail connection and OS credential storage
 google-auth-oauthlib>=1.2,<2

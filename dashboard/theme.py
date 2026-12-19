@@ -198,13 +198,14 @@ def render_fit_score_bar(score) -> str:
 # ------------------------------------------------------------------------------ #
 # Terminal chrome helpers                                                         #
 # ------------------------------------------------------------------------------ #
+@st.cache_data(ttl=20, show_spinner=False)
 def provider_badge() -> str:
     """[●] ollama active — live LLM indicator, shown in the header of every page."""
     try:
         import api_client as api
         status = api.llm_status()
         name = status.get("active_provider", "?")
-        return f'<span class="ja-badge"><span class="on">[●]</span> {html.escape(name)} active</span>'
+        return f'<span class="ja-badge"><span class="on">[●]</span> {html.escape(name)} configured</span>'
     except Exception:
         return '<span class="ja-badge"><span class="off">[○]</span> backend offline</span>'
 
