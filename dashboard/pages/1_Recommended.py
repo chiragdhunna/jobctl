@@ -8,6 +8,8 @@ as visual weight — the whole point of the tool.
 
 from __future__ import annotations
 
+from html import escape
+
 import streamlit as st
 
 import api_client as api
@@ -26,40 +28,29 @@ page_header(
 c1, c2, c3, c4 = st.columns([1.3, 1, 1, 1.4])
 with c1:
     min_score = st.slider("Minimum fit score", 0, 100, 0, step=5,
-                          help="Hide anything the LLM scored below this")
+                          help="Hide anything scored below this")
 with c2:
     show_done = st.checkbox("Include applied / skipped", value=False)
 with c3:
-    limit = st.selectbox("Show top", [25, 50, 100, 200], index=1)
+    limit = st.selectbox("Show top", [10, 25, 50], index=0)
 with c4:
     search = st.text_input("Search title or company", "", placeholder="e.g. backend, Stripe")
 
-a, b, _ = st.columns([1, 1, 2])
-with a:
-    if st.button("🔎 Discover jobs now", width="stretch"):
-        with st.spinner("Scraping every enabled source…"):
-            try:
-                st.success(api.scrape_now()["summary"])
-            except api.APIError as exc:
-                st.error(str(exc))
-with b:
-    if st.button("🧮 Score new jobs", width="stretch"):
-        with st.spinner("Scoring via the active LLM (slow on Ollama)…"):
-            try:
-                st.success(api.score_new())
-            except api.APIError as exc:
-                st.error(str(exc))
+a, b, c = st.columns(3)
+age = a.number_input("Maximum age in hours · 0 for any", 0, 87600, 0)
+undated = b.checkbox("Include undated posts", value=True)
+if c.button("Re-rank open jobs", width="stretch"):
+    try:
+        st.success(api.score_new(refresh=True))
+    except api.APIError as exc:
+        st.error(str(exc))
 
-# --- Data ------------------------------------------------------------------- #
 try:
-    jobs = api.get_recommended(min_score=min_score or None, include_done=show_done, limit=int(limit))
+    jobs = api.get_recommended(min_score=min_score or None, include_done=show_done, limit=int(limit),
+                               max_age_hours=age, include_undated=undated, search=search)
 except api.APIError as exc:
     st.error(str(exc))
     st.stop()
-
-if search.strip():
-    q = search.lower()
-    jobs = [j for j in jobs if q in (j["title"] or "").lower() or q in (j["company"] or "").lower()]
 
 sources = sorted({j["source"] for j in jobs})
 if sources:
@@ -68,13 +59,7 @@ if sources:
 
 # --- Empty state (an invitation to act, not a dead end) --------------------- #
 if not jobs:
-    st.info(
-        "No jobs to show yet. Run `./discover.sh` in a terminal (one full "
-        "discovery + scoring cycle), or trigger it here: **Discover jobs now** "
-        "pulls fresh postings, **Score new jobs** ranks them. Anything at or "
-        "above your threshold lands here. (Filtered everything out? Lower the "
-        "minimum-score slider.)",
-    )
+    st.info("Start discovery on the home page or broaden your filters.")
     st.stop()
 
 n_rec = sum(1 for j in jobs if j.get("recommended"))
@@ -90,21 +75,21 @@ for j in jobs[:RENDER_CAP]:
             st.markdown(render_fit_score_bar(j.get("fit_score")), unsafe_allow_html=True)
         with right:
             st.markdown(
-                f'<span class="ja-title">{j["title"]}</span> '
+                f'<span class="ja-title">{escape(j["title"])}</span> '
                 f'<span class="ja-meta">·</span> '
-                f'<span class="ja-company">{j["company"]}</span>',
+                f'<span class="ja-company">{escape(j["company"])}</span>',
                 unsafe_allow_html=True,
             )
             loc = j.get("location") or "location n/a"
             salary = f' · 💰 {j["salary_range"]}' if j.get("salary_range") else ""
             st.markdown(
-                f'<span class="ja-meta">{loc} · via {j["source"]}{salary}</span> '
+                f'<span class="ja-meta">{escape(loc)} · via {escape(j["source"])}{escape(salary)} · {j["posted_at"][:10] if j.get("posted_at") else "Date unknown"}</span> '
                 f'{status_pill(j["status"])}',
                 unsafe_allow_html=True,
             )
             details = j.get("score_details") or {}
             if details.get("reasoning"):
-                st.markdown(f'<div class="ja-reason">{details["reasoning"]}</div>',
+                st.markdown(f'<div class="ja-reason">{escape(details["reasoning"])}</div>',
                             unsafe_allow_html=True)
 
             bcols = st.columns([1.1, 1.3, 1.2, 1.1, 0.9])
@@ -159,24 +144,6 @@ for j in jobs[:RENDER_CAP]:
                     if details.get("gaps"):
                         st.markdown("**Gaps to address:** " + ", ".join(details["gaps"][:8]))
 
-            rv_id = st.session_state.get(f"rv_{j['id']}")
-            if rv_id is None:
-                try:
-                    compiled = [v for v in api.list_job_resumes(j["id"]) if v.get("compiled")]
-                    if compiled:
-                        rv_id = compiled[0]["id"]
-                except api.APIError:
-                    rv_id = None
+            rv_id = st.session_state.get(f"rv_{j['id']}") or j.get("resume_version_id")
             if rv_id:
-                try:
-                    pdf = api.resume_pdf_bytes(rv_id)
-                    st.download_button(
-                        "⬇ Download resume PDF", data=pdf,
-                        file_name=f"{(j['company'] or 'resume').replace(' ', '_')}_{j['id']}.pdf",
-                        mime="application/pdf", key=f"dl_{j['id']}_{rv_id}",
-                    )
-                except api.APIError:
-                    pass
-
-if len(jobs) > RENDER_CAP:
-    st.caption(f"Showing the top {RENDER_CAP}. Narrow with search or a higher minimum score.")
+                st.link_button("Download résumé PDF", api.resume_download_url(rv_id))

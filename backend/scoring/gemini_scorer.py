@@ -105,7 +105,10 @@ def _normalize(data: Dict[str, Any]) -> Dict[str, Any]:
 def score_job(job: Job, base_resume_data: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Score a single job. Raises LLMError on provider failure, ValueError on bad JSON."""
     if base_resume_data is None:
-        base_resume_data = config.load_base_resume_data()
+        from backend.profile import resume_facts
+        base_resume_data = resume_facts()
+        for key in ("phone", "email", "name", "links"):
+            base_resume_data.pop(key, None)
     prompt = build_scoring_prompt(job, base_resume_data)
     raw = generate(prompt, expect_json=True)
     return _normalize(_extract_json(raw))
@@ -124,6 +127,8 @@ def score_and_store(
         )
     result = score_job(job, base_resume_data)
     status = JobStatus.QUEUED if result["score"] >= float(threshold) else JobStatus.SCORED
+    if job.status not in (JobStatus.NEW, JobStatus.QUEUED, JobStatus.SCORED):
+        status = job.status
     crud.set_job_score(db, job, score=result["score"], details=result, status=status)
     db.commit()
     logger.info(
@@ -133,31 +138,6 @@ def score_and_store(
 
 
 def score_new_jobs(db: Session, limit: Optional[int] = None) -> Dict[str, Any]:
-    """Score every job with status 'new'. Returns a summary.
-
-    On a provider outage the loop stops early (jobs stay 'new' and retry next
-    cycle). On a per-job parse error the job is left 'new' and we continue.
-    """
-    base_resume_data = config.load_base_resume_data()
-    threshold = crud.get_setting(
-        db, "score_threshold", config.keywords_defaults()["score_threshold"]
-    )
-    jobs = crud.list_jobs(db, statuses=[JobStatus.NEW], limit=limit, order_desc=False)
-    summary = {"scored": 0, "queued": 0, "failed": 0, "total": len(jobs)}
-    for job in jobs:
-        try:
-            result = score_and_store(
-                db, job, base_resume_data=base_resume_data, threshold=threshold
-            )
-        except LLMError as exc:
-            logger.error("LLM unavailable while scoring job %s: %s. Stopping run.", job.id, exc)
-            summary["failed"] += 1
-            break
-        except (ValueError, json.JSONDecodeError) as exc:
-            logger.warning("Could not parse score for job %s: %s. Leaving as 'new'.", job.id, exc)
-            summary["failed"] += 1
-            continue
-        summary["scored"] += 1
-        if result["status"] == JobStatus.QUEUED:
-            summary["queued"] += 1
-    return summary
+    """Bulk scoring stays fast even without any provider."""
+    from backend.scoring.matching import rank_jobs
+    return rank_jobs(db, limit)

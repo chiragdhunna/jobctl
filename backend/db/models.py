@@ -33,7 +33,7 @@ class Base(DeclarativeBase):
 
 def utcnow() -> dt.datetime:
     """Timezone-naive UTC timestamp (SQLite stores naive datetimes)."""
-    return dt.datetime.utcnow()
+    return dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
 
 
 # --------------------------------------------------------------------------- #

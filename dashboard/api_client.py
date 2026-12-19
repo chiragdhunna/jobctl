@@ -12,7 +12,7 @@ from typing import Any, Dict, List, Optional
 
 import requests
 
-BACKEND_URL = os.getenv("BACKEND_URL", "http://localhost:8000").rstrip("/")
+BACKEND_URL = os.getenv("BACKEND_URL", "http://127.0.0.1:8000").rstrip("/")
 TIMEOUT = 60
 # LLM-heavy endpoints (tailoring, scoring, outreach drafting) can take many
 # MINUTES on local Ollama — a short timeout makes the dashboard falsely report
@@ -101,8 +101,13 @@ def get_recommended(
     include_done: bool = False,
     source: Optional[str] = None,
     limit: int = 200,
+    max_age_hours: int = 0,
+    include_undated: bool = True,
+    search: str = "",
 ) -> List[Dict[str, Any]]:
-    params: Dict[str, Any] = {"include_done": include_done, "limit": limit}
+    params: Dict[str, Any] = {"include_done": include_done, "limit": limit,
+                              "max_age_hours": max_age_hours, "include_undated": include_undated,
+                              "search": search}
     if min_score is not None:
         params["min_score"] = min_score
     if source:
@@ -118,8 +123,8 @@ def unmark_applied(job_id: int) -> Dict[str, Any]:
     return _req("POST", f"/jobs/{job_id}/unmark-applied")
 
 
-def score_new() -> Dict[str, Any]:
-    return _req("POST", "/jobs/score", timeout=LLM_TIMEOUT)
+def score_new(refresh=False) -> Dict[str, Any]:
+    return _req("POST", "/jobs/score", params={"refresh": refresh})
 
 
 def score_job(job_id: int) -> Dict[str, Any]:

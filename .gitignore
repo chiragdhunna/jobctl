@@ -38,3 +38,13 @@ playwright/.auth/
 .idea/
 .vscode/
 *.swp
+
+# Local OAuth credentials and SQLite sidecars
+credentials.json
+client_secret*.json
+gmail*.json
+token.json
+*.db-wal
+*.db-shm
+*.db.lock
+.pytest_cache/

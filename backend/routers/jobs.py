@@ -8,7 +8,11 @@ POST /jobs/{id}/status   -> manual override (approve -> queued, skip -> skipped,
 
 from __future__ import annotations
 
+import datetime as dt
 import json
+
+from sqlalchemy import or_, select
+from sqlalchemy.orm import defer
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
@@ -18,12 +22,12 @@ from sqlalchemy.orm import Session
 
 from backend.answer_generator.gemini_answers import generate_answers
 from backend.db import crud
-from backend.db.models import Job, JobStatus, ResumeVersion
+from backend.db.models import Job, JobStatus, ResumeVersion, utcnow
 from backend.db.session import get_db
 from backend.llm.client import LLMError
 from backend.resume_tailor.latex_engine import tailor_and_store
 from backend.routers.settings import effective_settings
-from backend.scoring.gemini_scorer import score_and_store, score_new_jobs
+from backend.scoring.gemini_scorer import score_and_store
 from backend.scrapers.ats_boards_scraper import run_ats_scrape
 
 import os
@@ -92,13 +96,17 @@ def scrape_now(db: Session = Depends(get_db)) -> Dict[str, Any]:
     toggles = settings["platform_toggles"]
     source_toggles = settings.get("source_toggles", {})
     summary = run_ats_scrape(db, platform_toggles={**toggles, **source_toggles})
-    summary.update(run_web_scrape(db, source_toggles=source_toggles))
+    if toggles.get("web_boards", True):
+        summary.update(run_web_scrape(db, source_toggles=source_toggles))
     return {"summary": summary}
 
 
 @router.get("/recommended")
 def recommended_jobs(
     min_score: Optional[float] = Query(default=None, ge=0, le=100),
+    max_age_hours: int = Query(0, ge=0, le=87600),
+    include_undated: bool = Query(True),
+    search: str = Query("", max_length=200),
     include_done: bool = Query(default=False, description="Include applied/skipped jobs"),
     source: Optional[str] = Query(default=None),
     limit: int = Query(default=100, ge=1, le=1000),
@@ -109,20 +117,31 @@ def recommended_jobs(
     A job is flagged `recommended` when its score meets the threshold.
     """
     threshold = float(effective_settings(db)["score_threshold"])
-    jobs = crud.list_jobs(db, sources=[source] if source else None, limit=2000)
+    latest_pdf = (select(ResumeVersion.id).where(
+        ResumeVersion.job_id == Job.id, ResumeVersion.pdf_path.is_not(None)
+    ).order_by(ResumeVersion.id.desc()).limit(1).scalar_subquery())
+    stmt = select(Job, latest_pdf).options(defer(Job.description_raw)).where(Job.fit_score.is_not(None))
+    if source:
+        stmt = stmt.where(Job.source == source)
+    if search.strip():
+        stmt = stmt.where(or_(Job.title.icontains(search.strip(), autoescape=True),
+                              Job.company.icontains(search.strip(), autoescape=True)))
+    if not include_done:
+        stmt = stmt.where(~Job.status.in_([JobStatus.APPLIED, JobStatus.SKIPPED, JobStatus.FAILED]))
+    if min_score is not None:
+        stmt = stmt.where(Job.fit_score >= min_score)
+    now = utcnow()
+    dates = Job.posted_at <= now
+    if max_age_hours:
+        dates &= Job.posted_at >= now - dt.timedelta(hours=max_age_hours)
+    stmt = stmt.where(or_(dates, Job.posted_at.is_(None)) if include_undated else dates)
+    stmt = stmt.order_by(Job.fit_score.desc(), Job.posted_at.desc(), Job.id.desc()).limit(limit)
     out = []
-    for j in jobs:
-        if j.fit_score is None:
-            continue
-        if not include_done and j.status in (JobStatus.APPLIED, JobStatus.SKIPPED, JobStatus.FAILED):
-            continue
-        if min_score is not None and j.fit_score < min_score:
-            continue
-        d = job_to_dict(j)
-        d["recommended"] = j.fit_score >= threshold
-        out.append(d)
-    out.sort(key=lambda d: (-(d["fit_score"] or 0), d["company"] or ""))
-    return out[:limit]
+    for j, rv in db.execute(stmt):
+        row = job_to_dict(j)
+        eligible = (row["score_details"] or {}).get("eligible", True)
+        out.append(dict(row, resume_version_id=rv, recommended=j.fit_score >= threshold and eligible))
+    return out
 
 
 class MarkAppliedRequest(BaseModel):
@@ -180,9 +199,9 @@ def unmark_applied(job_id: int, db: Session = Depends(get_db)) -> Dict[str, Any]
 
 
 @router.post("/score")
-def score_all_new(db: Session = Depends(get_db)) -> Dict[str, Any]:
-    """Score every job currently in 'new' status."""
-    return score_new_jobs(db)
+def score_all_new(refresh: bool = False, db: Session = Depends(get_db)) -> Dict[str, Any]:
+    from backend.scoring.matching import rank_jobs
+    return rank_jobs(db, refresh=refresh)
 
 
 @router.get("/resume-download/{rv_id}")
