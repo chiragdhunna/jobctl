@@ -1,5 +1,7 @@
 # jobctl → Agentic AI: Detailed Implementation Plan
 
+> **Historical design notes.** For the current dashboard, architecture and run commands, use the [README](README.md).
+
 ## 0. What "agentic" means for this repo specifically
 
 Today jobctl is a **scripted pipeline**: fixed steps (scrape → score → tailor → track) run on a

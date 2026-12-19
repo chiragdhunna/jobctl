@@ -6,23 +6,27 @@
 
 **A local workspace for finding jobs, building one-page CVs and tracking every application.**
 
-[Get started](#get-started) · [Run controls](#run-controls) · [Job sources](#job-sources) · [CV Studio](#cv-studio) · [AI providers](#ai-providers) · [Outreach](#outreach) · [Troubleshooting](#troubleshooting)
+[Get started](#get-started) · [Run controls](#run-controls) · [Job sources](#job-sources) · [My CV](#my-cv) · [AI providers](#ai-providers) · [Outreach](#outreach) · [Troubleshooting](#troubleshooting)
 
-**Python 3.11+**  ·  **FastAPI**  ·  **Streamlit**  ·  **SQLite**  ·  **Ollama optional**
+**Python 3.11+**  ·  **FastAPI**  ·  **SQLite**  ·  **Ollama optional**
 
 </div>
 
 > [!TIP]
 > **Start without API keys.** Discovery, résumé matching, one-page PDFs, cover letters, outreach templates and board profile drafts work without a language model. Public feeds require internet access.
 
-| Your goal | Where to go |
+| Tab | What to do here |
 | --- | --- |
-| See what is happening right now | **Home** shows the mode, stage, last result, counts and next run in UTC. |
-| Prioritize the best matches | **Recommended** filters by fit, posting age, source and title or company. Open **Why this score** for evidence. |
-| Tailor a CV to a pasted job description | **CV Studio** → **Build a CV**. Download a PDF and a cover letter. |
-| Understand an uncertain submission | **Applied** → **Resolve this attempt**. Check the portal before allowing another attempt. |
-| See which integrations ran | **Agent Activity** shows per-source results and the application trail. **Settings** shows provider availability and fallback. |
-| Reach a recruiter | **Outreach** prepares a connection note, LinkedIn message and email. **Board Profiles** prepares copy for selected sites. |
+| **Jobs** | Start here. Review matches, see the skills behind each score and open the posting. Select a job to build or download documents, draft outreach, skip it or record a manual application. |
+| **Applications** | Review submitted applications, undo a manual entry or check a portal when an attempt needs review. |
+| **My CV** | Confirm your details, explore the strongest roles for your experience, paste a job description or draft job board profile updates. |
+
+The top bar shows what is running, whether applications can be submitted and the next search in your local time. Use the sliders at the top right to change the match threshold, search schedule or sources and check the optional AI provider.
+
+<p align="center">
+  <img src="docs/dashboard.png" alt="Jobs with search-only status, three example matches, fit scores and the CV ready indicator" width="850">
+  <br><sub>Dashboard preview with sample postings</sub>
+</p>
 
 ## Get started
 
@@ -54,13 +58,13 @@ Open the [dashboard](http://127.0.0.1:8501) and keep the terminal running. The [
 
 **The first run**
 
-1. Open **CV Studio → My profile**. Check the prefilled facts carefully. The tracked files in `config/` may describe another person. Replace them using the local editor. Save a draft or check the confirmation box when everything is accurate.
-2. Check **Role matches**. The strongest six evidence-backed role families drive the search. Edit [keywords.yaml](config/keywords.yaml) for locations, employers and fallback titles. Select sources, threshold and cadence under **Settings**.
-3. Choose **Discover and rank** on Home, then **Start worker**. You can do this before confirming your profile. Browse results in **Recommended**.
-4. Choose **Prepare PDFs locally** to rehearse an application batch. Check **Resume Versions** for the saved files. Preview never opens a form or uploads a document.
+1. Open **My CV → Review profile**. Check the prefilled facts carefully. The tracked files in `config/` may describe another person. Save an unconfirmed draft or check the confirmation box when everything is accurate.
+2. Expand **Why these roles?** to see the evidence behind your recommended roles. The six strongest role families guide discovery. Edit [keywords.yaml](config/keywords.yaml) for locations, employers and fallback titles.
+3. Choose **Jobs → Start search → Find and rank jobs only**. Open a match and select **Build CV and letter**. Jobs with saved PDFs show **CV ready**.
+4. To prepare a batch, click **Stop**, then **Start search → Find jobs and prepare CVs and letters**. Preview skips matches with a saved version. It never opens an application form or uploads a document.
 
 > [!IMPORTANT]
-> **Live submission is a separate action.** Install the browser with `python -m playwright install chromium`, confirm your profile, set `AUTOMATION_DRY_RUN=false` in your local `.env` and restart the API. Stop any active run. On Home choose **Submit eligible applications**, select portals, review the age and batch limits, authorize this run and click **Start worker**. Live mode may immediately transmit personal data. It never resumes automatically after an API restart.
+> **Live submission is a separate action.** Install the browser with `python -m playwright install chromium`, confirm your profile, set `AUTOMATION_DRY_RUN=false` in your local `.env` and restart jobctl. Stop any active run. Choose **Start search → Auto-apply to matching jobs**, select portals, review the age, batch limit and repeat setting, authorize this session and click **Start auto-apply**. Live mode may immediately transmit personal data. It never resumes automatically after a restart.
 
 ## Run controls
 
@@ -76,9 +80,11 @@ Run the following commands in a second terminal with the same Python environment
 | `python -m scheduler.runner --once` | Run a separate discovery and ranking pass without starting the API. |
 | `python -m backend.llm.advisor` | Check machine resources, installed models and current model sizes. |
 
-**Repeat until stopped** waits for the configured interval after each cycle. The default is 60 minutes. The computer and API must stay awake. Closing the dashboard tab leaves the worker running. Ctrl+C in the launch terminal shuts down the services. A separate `python -m scheduler.runner` loop uses its own terminal and stops with Ctrl+C. Run only one coordinator at a time.
+**Keep running** waits for the configured interval after each cycle. The default is 60 minutes. Uncheck it for one pass. The computer and API must stay awake. Closing the dashboard tab leaves the worker running. Ctrl+C in the launch terminal shuts down the server. A separate `python -m scheduler.runner` loop uses its own terminal and stops with Ctrl+C. Run only one coordinator at a time.
 
-The home page refreshes its status every five seconds. Stop prevents subsequent actions after the current operation returns. A network call may take time to finish. An already transmitted form cannot be recalled.
+The dashboard checks status every six seconds while visible. **Details → Last search** shows source counts after a completed cycle. **Stop** prevents subsequent actions after the current operation returns. A network call may take time to finish. An already transmitted form cannot be recalled.
+
+**List filters only change what you see.** Best matches shows all dates initially. Select a posting age in **Start search** to set a separate limit for a batch. The estimate counts saved matches under those rules. A fresh search can change the count. For example, three matches older than seven days will display in Jobs while zero qualify for the default batch.
 
 ### What qualifies for submission?
 
@@ -86,13 +92,13 @@ The home page refreshes its status every five seconds. Stop prevents subsequent 
 | --- | --- |
 | Fit | At least 70 out of 100, a matching role and location, at least two skill matches and a description. |
 | Constraints | Excluded employers, apparent seniority or experience gaps, graduation restrictions and unclear UK sponsorship can block automatic queuing. |
-| Freshness | Last 168 hours. Choose any number of hours or 0 for all dates. Undated jobs require a separate opt-in. Live mode also requires the listing to appear in this cycle. |
-| Capacity | Up to 10 attempts per cycle across the selected supported portals. Change it on Home. Highest scores go first. |
+| Freshness | Last 7 days. Choose a preset from 24 hours to 90 days or any date. Undated jobs require a separate opt-in. Live mode also requires the listing to appear in this cycle. |
+| Capacity | Up to 10 attempts per cycle across selected supported portals by default. Adjust **Maximum per run** before starting. Highest scores go first. |
 | Submission | Each attempt is saved before form interaction. A newly visible success message is required for automatic confirmation. |
 
 The score is a keyword-based ranking aid. It cannot verify work authorization, salary eligibility, an employer’s exact requirements or your chance of getting an interview. Open the JD to check these points. Age filtering uses source dates when provided, including creation dates or approximate relative ages from some feeds. Discovery time never substitutes for a missing posting date.
 
-**Needs review** means the system encountered an unsupported form, unknown required answer, sign-in, CAPTCHA, attestation, missing confirmation or other uncertainty. Stop the worker, check the employer site and email, then use **Applied → Resolve this attempt**. The previous record is retained. Only select retry after verifying that nothing was submitted. Duplicate checks operate on source IDs and URLs. Cross-postings under different IDs can still occur.
+**Needs review** means the system encountered an unsupported form, unknown required answer, sign-in, CAPTCHA, attestation, missing confirmation or other uncertainty. Stop the worker, check the employer site and email, then record the outcome under **Applications**. The previous record is retained. Only select retry after verifying that nothing was submitted. Duplicate checks operate on source IDs and URLs. Cross-postings under different IDs can still occur.
 
 ## Job sources
 
@@ -104,7 +110,7 @@ The score is a keyword-based ranking aid. It cannot verify work authorization, s
 | Remotive, Remote OK, Arbeitnow, Jobicy | Public job feeds | Manual submission on the linked site |
 | Adzuna | Optional [developer credentials](https://developer.adzuna.com/) | Manual submission |
 | Other company career pages | Configured pages containing [JobPosting structured data](https://developers.google.com/search/docs/appearance/structured-data/job-posting) | Manual submission |
-| LinkedIn, Indeed, Naukri, Instahyre | Search links and manual posting import on Home | Prepare documents, then submit on the board |
+| LinkedIn, Indeed, Naukri, Instahyre | Manual posting import under **Jobs → Add job** | Prepare documents, then submit on the board |
 
 The Muse adapter is disabled by default after its public endpoint returned HTTP 404. Board availability, country coverage and form layouts change. Sources can return zero results. There is no universal internet index or guarantee of portal coverage. Only run form automation where the employer and platform permit it. [LinkedIn's automation rules](https://www.linkedin.com/help/linkedin/answer/a1341543) and [Indeed’s terms](https://www.indeed.com/legal?hl=en_US) restrict third-party bots.
 
@@ -149,14 +155,14 @@ Use **login** for an existing account. Use **create** only when you want a new a
 
 </details>
 
-## CV Studio
+## My CV
 
 A job description supplies relevance signals. The saved profile supplies the facts.
 
 - Import a selectable-text PDF up to 10 pages or UTF-8 text up to 3 MB. Review extracted contact details and recognized skills, then complete any missing history, qualifications or projects.
 - Add experience bullets, employment dates, education, technologies, links and certifications. Record exact screening questions and approved answers separately. Leave unknown values blank.
 - Paste a JD or choose a saved job. The renderer ranks full entries, measures them and verifies the output is a single A4 page. It fails explicitly when content cannot fit. No TeX installation is required.
-- The cover letter uses selected evidence. Download it as text or a PDF when it fits. Packets for saved jobs appear in **Resume Versions**.
+- The cover letter uses selected evidence. Review its text or download the PDF when it fits. Open a saved job for the latest files and earlier versions. Standalone documents from a pasted description are available to download during that session.
 - Optionally enable AI selection. Only valid IDs of your supplied achievements can influence the order. Invalid model responses fall back to local ranking. Private screening answers stay outside this prompt.
 
 ## AI providers
@@ -196,13 +202,13 @@ OLLAMA_TIMEOUT=180
 
 `OLLAMA_HOST=auto` can find a single local Ollama process listening on IPv4 loopback, including a nonstandard port. Set an explicit host if more than one daemon runs. Automatic model selection uses an installed, recognized model and can decline inference under memory pressure. Cloud-backed Ollama models are rejected. See [Ollama’s local-only settings](https://docs.ollama.com/faq#how-do-i-disable-ollamas-cloud-features).
 
-**Chat subscriptions** · CV Studio includes a copyable review prompt for ChatGPT or Claude. Check the prompt before pasting. [ChatGPT Plus](https://help.openai.com/en/articles/6950777-what-is-chatgpt-plus) and [Claude subscription access](https://code.claude.com/docs/en/legal-and-compliance) are separate from this app’s direct API integrations. Jobctl never asks for a chat session cookie.
+**Chat subscriptions** · My CV includes a copyable review prompt for ChatGPT or Claude. Check the prompt before pasting. [ChatGPT Plus](https://help.openai.com/en/articles/6950777-what-is-chatgpt-plus) and [Claude subscription access](https://code.claude.com/docs/en/legal-and-compliance) are separate from this app’s direct API integrations. Jobctl never asks for a chat session cookie.
 
 ## Outreach
 
-**Outreach** surfaces literal email addresses and LinkedIn URLs found in posting text. You can inspect supported public ATS pages, search for people at the employer, or add a contact manually. Confirm the recipient and role. An address in a job listing may be for support or accessibility.
+Select a posting in **Jobs**, then **Outreach → Recruiter details** to see email addresses and LinkedIn URLs found in the posting. You can inspect supported public ATS pages, search for people at the employer, or add a contact manually. Confirm the recipient and role. An address in a job listing may be for support or accessibility.
 
-Save a reusable template, add context about the recipient and prepare a connection request, LinkedIn message or cold email with a five-minute call request. Optional AI drafts require your review. **Board Profiles** prepares a professional headline, summary, relevant experience and post copy for selected boards. Publish social messages and profile updates yourself.
+Save a reusable template, add context about the recipient and prepare a connection request, LinkedIn message or cold email with a five-minute call request. Optional AI drafts require your review. **My CV → Draft job board profiles** prepares a professional headline, summary, relevant experience and post copy for selected boards. Publish social messages and profile updates yourself.
 
 ### Optional Gmail connection
 
@@ -236,6 +242,8 @@ flowchart LR
     K -->|Personal review| L[Gmail]
 ```
 
+One FastAPI process serves the dashboard and API on both local ports. The dashboard uses plain HTML, CSS and JavaScript. It fetches one page of results at a time and loads posting details when opened. There is no frontend build step.
+
 Three concurrent feed readers share a single database writer per batch. Indexed SQLite queries and write-ahead logging keep the dashboard responsive. The coordinator runs one visible browser session at a time. Bulk scoring never calls a model. Optional inference is serialized to limit memory spikes.
 
 The workflow uses small Python agents with explicit inputs and persisted results. At this scale, SQL filters and direct evidence matching keep the decision trace readable without an embedding service, vector database or LangChain dependency.
@@ -248,7 +256,7 @@ The workflow uses small Python agents with explicit inputs and persisted results
 | `browser_profiles/` | Dedicated browser session cookies |
 | `.env` | Provider credentials and local controls |
 
-**Privacy** · Local files may contain personal data in plain text. Restrict access to your account. Keep this unauthenticated app on loopback. Never expose the API or Streamlit port publicly. The bundled `config/base_resume_data.json` and `config/base_resume.tex` are tracked by Git. Use CV Studio for private edits. Back up the data directory while the app is stopped. Clearing history removes duplicate protection.
+**Privacy** · Local files may contain personal data in plain text. Restrict access to your account. Keep this unauthenticated app on loopback. Never expose either port publicly. The bundled `config/base_resume_data.json` and `config/base_resume.tex` are tracked by Git. Use My CV for private edits. Back up the data directory while the app is stopped. Clearing history removes duplicate protection.
 
 <details>
 <summary><b>Development, tests and Docker</b></summary>
@@ -257,7 +265,7 @@ The workflow uses small Python agents with explicit inputs and persisted results
 python -m pip install -r requirements-dev.txt
 python -m playwright install chromium
 python -m pytest -q
-python -m compileall -q backend automation dashboard scheduler
+python -m compileall -q backend automation scheduler jobctl.py
 ```
 
 Tests use temporary databases, local HTML fixtures, synthetic profiles and simulated provider responses. Browser tests may skip if Chromium is missing. To use Docker for the dashboard and API, create your `.env` and run `docker compose up --build`. Live browser submissions are disabled in Compose. Use the host for Workday setup and Gmail.
@@ -268,12 +276,12 @@ Tests use temporary databases, local HTML fixtures, synthetic profiles and simul
 
 | Symptom | What to check |
 | --- | --- |
-| Worker says **OFF** | Launching the API leaves it idle. Click **Start worker**. |
+| **Search stopped** | Launching the server leaves it idle. Click **Start search**. |
 | Many listings and no applications | Check the mode, confirmation, active sources, location, experience gaps, age and undated setting. A recommendation can be too old for live submission. |
-| Form is stuck in review | Check the original site. Add missing exact questions in CV Studio. Verify the outcome before choosing retry. |
+| Form is stuck in review | Check the original site. Add missing exact questions in My CV. Verify the outcome before choosing retry. |
 | Ollama is slow or unavailable | Run the advisor, close memory-heavy applications and check the daemon port. Leave optional AI selection off while resources are tight. |
 | Dashboard cannot connect | Check [API health](http://127.0.0.1:8000/health) and ensure only one launcher owns ports 8000 and 8501. |
-| A source is empty | Check employer slugs, public availability, search criteria and **Agent Activity**. An employer may have changed systems. |
+| A source is empty | Check employer slugs, public availability, search criteria and **Details → Last search**. An employer may have changed systems. |
 
 <div align="center">
 
