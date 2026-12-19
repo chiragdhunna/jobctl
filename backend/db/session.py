@@ -57,6 +57,8 @@ def init_db() -> None:
         conn.exec_driver_sql("PRAGMA journal_mode=WAL")
         conn.exec_driver_sql("BEGIN IMMEDIATE")
         columns = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(jobs)")}
+        if "last_seen_at" not in columns:
+            conn.exec_driver_sql("ALTER TABLE jobs ADD COLUMN last_seen_at DATETIME")
         if "posted_at" not in columns:
             conn.exec_driver_sql("ALTER TABLE jobs ADD COLUMN posted_at DATETIME")
         conn.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_jobs_url ON jobs(url)")

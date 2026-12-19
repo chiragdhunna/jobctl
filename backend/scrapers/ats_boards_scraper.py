@@ -52,9 +52,12 @@ class _CompanyListScraper(BaseScraper):
         self.roles = list(roles or [])
         self.exclude = {c.lower() for c in (exclude or [])}
         self.timeout = timeout
+        self.errors = []
 
     def _get_json(self, url: str):
         resp = requests.get(url, headers=HEADERS, timeout=self.timeout)
+        if resp.status_code != 200:
+            self.errors.append(f"HTTP {resp.status_code}")
         if resp.status_code == 404:
             logger.warning("[%s] 404 for %s (bad company slug?)", self.source, url)
             return None
@@ -81,6 +84,7 @@ class _CompanyListScraper(BaseScraper):
             try:
                 found = self._scrape_company(slug)
             except requests.RequestException as exc:
+                self.errors.append(type(exc).__name__)
                 logger.warning("[%s] request error for '%s': %s", self.source, slug, exc)
                 continue
             logger.info("[%s] %s -> %d matching roles", self.source, slug, len(found))
@@ -210,6 +214,7 @@ class WorkdayScraper(BaseScraper):
     """
 
     source = JobSource.WORKDAY
+    known = {}
 
     def __init__(self, entries, roles, exclude=None, timeout: int = DEFAULT_TIMEOUT) -> None:
         self.entries = list(entries or [])
@@ -228,6 +233,8 @@ class WorkdayScraper(BaseScraper):
         out: List[ScrapedJob] = []
         # Query once per role's raw text via searchText, de-duping by path.
         seen_paths = set()
+        from backend.scoring.matching import location_match
+        locations = config.target_locations()
         queries = self.roles or [""]
         for q in queries:
             if self.stopped():
@@ -245,18 +252,31 @@ class WorkdayScraper(BaseScraper):
                 seen_paths.add(path)
                 if not title_matches_roles(title, self.roles):
                     continue
+                if not location_match(jp.get("locationsText"), locations) and "locations" not in (jp.get("locationsText") or "").lower():
+                    continue
                 description = None
+                info = {}
                 posted = jp.get("postedOn")
                 if self.stopped():
                     break
+                if cached := self.known.get(f"{company}:{path}"):
+                    out.append(ScrapedJob(source=self.source, external_id=f"{company}:{path}",
+                                          title=title, company=company, url=f"{site_url}{path}",
+                                          location=cached.location, description_raw=cached.description_raw,
+                                          posted_at=cached.posted_at))
+                    continue
+                if sum(job.external_id not in self.known for job in out) >= 8:
+                    continue
                 # CxS returns only titles in the listing. Get detail for matches.
                 try:
                     response = requests.get(cxs_url.rsplit("/", 1)[0] + path,
                                             headers=HEADERS, timeout=self.timeout)
                     if response.ok:
                         info = response.json().get("jobPostingInfo") or {}
+                        if info.get("canApply") is False:
+                            continue
                         description = strip_html(info.get("jobDescription"))
-                        posted = info.get("postedOn") or posted
+                        posted = info.get("startDate") or info.get("postedOn") or posted
                 except (ValueError, requests.RequestException):
                     logger.info("Workday detail unavailable for %s", company)
                 out.append(
@@ -268,7 +288,7 @@ class WorkdayScraper(BaseScraper):
                         title=title,
                         company=company,
                         url=f"{site_url}{path}" if site_url else path,
-                        location=jp.get("locationsText"),
+                        location=info.get("location") or jp.get("locationsText"),
                     )
                 )
         return out
@@ -327,7 +347,9 @@ class SmartRecruitersScraper(_CompanyListScraper):
             url = ""
             description = None
             ref = p.get("ref")
-            if ref:
+            if self.stopped():
+                break
+            if ref and ref.startswith("https://api.smartrecruiters.com/"):
                 detail = self._get_json(ref)
                 if detail:
                     url = detail.get("applyUrl") or detail.get("postingUrl") or ""
@@ -432,5 +454,17 @@ def run_ats_scrape(
     roles = config.target_roles()
     companies = config.ats_companies()
     exclude = config.exclude_companies()
-    return collect_sources(db, build_scrapers(roles, companies, exclude),
-                           platform_toggles or {}, stopped, progress)
+    scrapers = build_scrapers(roles, companies, exclude)
+    # Reuse recent Workday detail responses only for current listings.
+    from datetime import timedelta
+    from sqlalchemy import select
+    from backend.db.models import Job, utcnow
+    for scraper in scrapers:
+        if scraper.source == "workday":
+            scraper.known = {r.external_id: r for r in db.execute(
+                select(Job.external_id, Job.location, Job.description_raw, Job.posted_at).where(
+                    Job.source == "workday", Job.description_raw.is_not(None),
+                    Job.discovered_at >= utcnow() - timedelta(hours=24)
+                )
+            )}
+    return collect_sources(db, scrapers, platform_toggles or {}, stopped, progress)

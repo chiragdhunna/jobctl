@@ -42,7 +42,7 @@ sources:
   remoteok: true
   arbeitnow: true
   jobicy: true
-  themuse: true
+  themuse: false         # legacy endpoint currently returns HTTP 404
   adzuna: true            # needs ADZUNA_APP_ID / ADZUNA_APP_KEY in .env
   smartrecruiters: true
   recruitee: true
@@ -69,10 +69,17 @@ ats_companies:
     - "stripe"
     - "gitlab"
     - "databricks"
+    - "rubrik"
+    - "mongodb"
+    - "coinbase"
+    - "deliveroo"
+    - "zscaler"
   lever:
     # NOTE: "leverdemo" is Lever's DEMO board — don't add it back; applications
     # there go nowhere. Add real Lever-hosted companies you want to target.
-    - "plaid"
+    - "coupa"
+    - "jumpcloud"
+    - "dnb"
   ashby:
     - "ramp"
     - "notion"
@@ -83,14 +90,24 @@ ats_companies:
     - "ServiceNow"
     - "Visa"
   # Recruitee subdomains ({company} in {company}.recruitee.com). Most boards are
-  # private; replace with your real targets. "sendcloud" is a public example.
+  # private; replace with your real targets. keep this list short.
   recruitee:
-    - "sendcloud"
+    - "bunq"
+    - "mailerlite"
   # Workday is tenant-specific — no generic slug works. To scrape one, supply its
   # CxS endpoint (open the company's Workday careers site, watch the network tab
   # for a POST to /wday/cxs/.../jobs) as objects, e.g.:
   #   - name: "Company"
   #     cxs_url: "https://company.wdN.myworkdayjobs.com/wday/cxs/company/SITE/jobs"
   #     site_url: "https://company.wdN.myworkdayjobs.com/en-US/SITE"
-  workday: []
+  workday:
+    - name: Adobe
+      site_url: https://adobe.wd5.myworkdayjobs.com/en-US/external_experienced
+      cxs_url: https://adobe.wd5.myworkdayjobs.com/wday/cxs/adobe/external_experienced/jobs
+    - name: Mastercard
+      site_url: https://mastercard.wd1.myworkdayjobs.com/en-US/CorporateCareers
+      cxs_url: https://mastercard.wd1.myworkdayjobs.com/wday/cxs/mastercard/CorporateCareers/jobs
+    - name: Cisco
+      site_url: https://cisco.wd5.myworkdayjobs.com/en-US/Cisco_Careers
+      cxs_url: https://cisco.wd5.myworkdayjobs.com/wday/cxs/cisco/Cisco_Careers/jobs
 

@@ -43,6 +43,13 @@ def upsert_job(db: Session, *, source: str, external_id: str | None, **fields: A
         existing = db.scalar(select(Job).where(Job.url == fields["url"]))
 
     if existing is not None:
+        if fields.get("last_seen_at"):
+            existing.last_seen_at = fields["last_seen_at"]
+            if existing.status in (JobStatus.NEW, JobStatus.SCORED, JobStatus.QUEUED):
+                for key in ("title", "location", "description_raw", "salary_range"):
+                    if fields.get(key) and fields[key] != getattr(existing, key):
+                        setattr(existing, key, fields[key])
+                        existing.status = JobStatus.NEW
         if existing.posted_at is None and fields.get("posted_at"):
             existing.posted_at = fields["posted_at"]
         if not existing.description_raw and fields.get("description_raw"):

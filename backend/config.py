@@ -133,7 +133,7 @@ DEFAULT_SOURCE_TOGGLES: Dict[str, bool] = {
     "remoteok": True,
     "arbeitnow": True,
     "jobicy": True,
-    "themuse": True,
+    "themuse": False,
     "adzuna": True,
     "smartrecruiters": True,
     "recruitee": True,

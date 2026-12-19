@@ -20,6 +20,8 @@ class RemotiveScraper(WebScraper):
         seen = set()
         # Remotive's search matches descriptions (fuzzy), so filter results hard.
         for term in (role_keywords(self.roles) or [""])[:6]:
+            if self.stopped():
+                break
             data = get_json(self.URL, {"search": term, "limit": 50})
             for j in (data or {}).get("jobs", []) or []:
                 jid = str(j.get("id"))

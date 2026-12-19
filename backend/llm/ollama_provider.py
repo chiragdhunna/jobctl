@@ -23,6 +23,26 @@ class OllamaUnavailableError(OllamaError):
     """The local daemon is unreachable."""
 
 
+def local_host():
+    """Resolve an explicitly requested local Ollama process, never a network scan."""
+    import psutil
+
+    default = "http://127.0.0.1:11434"
+    ports = set()
+    for process in psutil.process_iter(["name"]):
+        if (process.info.get("name") or "").casefold() not in ("ollama", "ollama.exe"):
+            continue
+        try:
+            for conn in process.net_connections(kind="tcp"):
+                if conn.status == psutil.CONN_LISTEN and conn.laddr.ip == "127.0.0.1":
+                    ports.add(conn.laddr.port)
+        except (psutil.Error, OSError):
+            continue
+    if len(ports) == 1:
+        return f"http://127.0.0.1:{ports.pop()}"
+    return default
+
+
 class OllamaProvider:
     name = "ollama"
 
@@ -30,6 +50,8 @@ class OllamaProvider:
         self, host: Optional[str] = None, model: Optional[str] = None, timeout: Optional[int] = None,
     ) -> None:
         host = (host or config.OLLAMA_HOST).rstrip("/")
+        if host == "auto":
+            host = local_host()
         if "://" not in host:
             host = "http://" + host
         self.host = host if _LOCAL_HOST.fullmatch(host) else ""

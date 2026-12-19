@@ -24,7 +24,7 @@ class ArbeitnowScraper(WebScraper):
         out: List[ScrapedJob] = []
         url: Optional[str] = self.URL
         for _ in range(self.MAX_PAGES):
-            if not url:
+            if self.stopped() or not url or not url.startswith(self.URL):
                 break
             data = get_json(url)
             if not data:

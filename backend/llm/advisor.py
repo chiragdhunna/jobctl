@@ -72,6 +72,14 @@ def advise(offline: bool = False) -> dict:
     sizes = {**SHORTLIST, **live, **{k: v for k, v in installed.items() if k in SHORTLIST}}
     now = choose_model(sizes, hw)
     target = choose_model(sizes, hw, now=False)
+    # Prefer an installed quantization of the suggested family/size.
+    for tag in installed:
+        if tag not in SHORTLIST:
+            continue
+        if now and tag.startswith(now + "-") and choose_model({tag: installed[tag]}, hw):
+            now = tag
+        if target and tag.startswith(target + "-") and choose_model({tag: installed[tag]}, hw, now=False):
+            target = tag
     return {
         "hardware": {k: round(v, 2) for k, v in asdict(hw).items()},
         "context_tokens": config.OLLAMA_NUM_CTX,

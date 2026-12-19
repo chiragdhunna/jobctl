@@ -25,6 +25,7 @@ from typing import List, Optional, Sequence, Tuple
 from sqlalchemy.orm import Session
 
 from backend.db import crud
+from backend.db.models import utcnow
 
 logger = logging.getLogger("jobctl.scrapers")
 
@@ -33,15 +34,18 @@ _MULTINEWLINE_RE = re.compile(r"\n\s*\n\s*\n+")
 
 # Words too generic to define a match on their own.
 GENERIC_TOKENS = {
-    "developer", "engineer", "senior", "junior", "staff", "lead", "principal",
+    "full", "stack", "development", "developer", "engineer", "senior", "junior", "staff", "lead", "principal",
     "sr", "jr", "i", "ii", "iii", "iv", "the", "a", "an", "of", "and", "or",
     "specialist", "associate", "mid", "level",
 }
 
 # Token -> phrases that should also count as a match for that token.
 ROLE_SYNONYMS = {
+    "fullstack": ["full stack", "full-stack", "fullstack"],
     "genai": ["genai", "generative ai", "gen ai", "gen-ai", "llm", "large language model"],
     "ml": ["ml", "machine learning"],
+    "software": ["software", "sde", "swe"],
+    "backend": ["backend", "back-end", "back end"],
 }
 
 
@@ -76,7 +80,7 @@ def posting_time(value, now=None):
             number = int(text)
             parsed = dt.datetime.fromtimestamp(number / (1000 if number > 10**11 else 1), dt.timezone.utc)
         else:
-            parsed = dt.datetime.fromisoformat(str(value).strip().replace("Z", "+00:00"))
+            parsed = dt.datetime.fromisoformat(str(value).strip().removesuffix(" UTC").replace("Z", "+00:00"))
         if parsed.tzinfo is not None:
             parsed = parsed.astimezone(dt.timezone.utc).replace(tzinfo=None)
         return parsed if parsed.year >= 2000 else None
@@ -97,6 +101,7 @@ def strip_html(raw: Optional[str]) -> Optional[str]:
 
 
 def significant_tokens(role: str) -> List[str]:
+    role = re.sub(r"full[ -]stack", "fullstack", role, flags=re.I)
     tokens = re.findall(r"[a-z0-9\+#\.]+", role.lower())
     sig = [t for t in tokens if t not in GENERIC_TOKENS and len(t) > 1]
     return sig or tokens  # if a role is ALL generic words, match on all tokens
@@ -149,6 +154,7 @@ def persist_scraped_jobs(db: Session, jobs: Sequence[ScrapedJob]) -> Tuple[int, 
             description_raw=sj.description_raw,
             salary_range=sj.salary_range,
             posted_at=posting_time(sj.posted_at),
+            last_seen_at=utcnow(),
         )
         if was_created:
             created += 1
@@ -166,17 +172,20 @@ def collect_sources(db, scrapers, toggles, stopped=lambda: False, progress=None)
                 summary[scraper.source] = {"skipped": "disabled"}
                 continue
             scraper.stopped = stopped
-            futures[pool.submit(scraper.scrape)] = scraper.source
+            futures[pool.submit(scraper.scrape)] = scraper
         for future in as_completed(futures):
             if stopped():
                 for other in futures:
                     other.cancel()
                 break
-            name = futures[future]
+            scraper = futures[future]
+            name = scraper.source
             try:
                 jobs = future.result()
                 created, seen = persist_scraped_jobs(db, jobs)
                 summary[name] = {"found": seen, "new": created}
+                if getattr(scraper, "errors", None):
+                    summary[name]["warnings"] = scraper.errors[:10]
             except Exception as exc:
                 db.rollback()
                 logger.warning("%s failed (%s)", name, type(exc).__name__)

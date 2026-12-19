@@ -85,6 +85,7 @@ class Job(Base):
     url: Mapped[str] = mapped_column(Text)
     description_raw: Mapped[Optional[str]] = mapped_column(Text, default=None)
     salary_range: Mapped[Optional[str]] = mapped_column(String(255), default=None)
+    last_seen_at: Mapped[Optional[dt.datetime]] = mapped_column(DateTime, default=None)
     posted_at: Mapped[Optional[dt.datetime]] = mapped_column(DateTime, default=None)
     discovered_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
     fit_score: Mapped[Optional[float]] = mapped_column(Float, default=None)

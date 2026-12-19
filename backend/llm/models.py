@@ -19,6 +19,7 @@ SHORTLIST = {
     "llama3.1:8b": 4.9,
     "qwen3.5:4b": 4.0,
     "qwen3:4b": 2.5,
+    "qwen3:4b-instruct-2507-q4_K_M": 2.5,
     "qwen3.5:2b": 3.1,
     "qwen3:1.7b": 1.4,
 }

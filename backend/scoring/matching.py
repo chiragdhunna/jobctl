@@ -86,6 +86,9 @@ class Matcher:
         issues = []
         if not title:
             issues.append("Outside the target job titles")
+        if job.source in ("workday", "greenhouse", "lever", "ashby") and job.discovered_at and (
+                job.last_seen_at or job.discovered_at) < utcnow() - dt.timedelta(days=2):
+            issues.append("Listing has not been seen on its source in the past two days")
         if not description.strip():
             issues.append("Missing job description")
         if not location:
@@ -94,17 +97,34 @@ class Matcher:
             issues.append("Excluded employer")
         if len(matched) < 2:
             issues.append("Fewer than two matching skills")
-        senior = re.search(r"\b(staff|principal|lead|director|manager|head of|senior|sr)\b", job.title, re.I)
+        senior = re.search(r"\b(staff|principal|lead|director|manager|mgr|architect|head of|senior|sr)\b", job.title, re.I)
         if senior and self.years < 4:
             issues.append("Seniority exceeds documented experience")
-        years = re.search(r"\b(\d{1,2})\+?\s+years?(?:\s+of)?\s+(?:professional |relevant |industry )?experience", description, re.I)
-        if years and int(years[1]) > self.years:
-            issues.append(f"Posting mentions {years[1]} years of experience")
+        # Include ranges, apostrophes and phrases like "6+ years of software
+        # development experience". Avoid treating a company's age as a requirement.
+        years = re.compile(
+            r"(?<![\d.])(\d{1,2})(?:\s*(?:[-–—]|to)\s*\d{1,2})?(?:\s*(?:\+|plus))?\s*(?:years?|yrs?)\b",
+            re.I,
+        )
+        for period in years.finditer(text):
+            prefix = text[max(0, period.start() - 40):period.start()]
+            suffix = text[period.end():period.end() + 80]
+            requirement = (
+                period.start() < len(job.title)
+                or re.search(r"\+|plus", period.group())
+                or re.search(r"min(?:imum)?\.?|experience|at least|degree with", prefix, re.I)
+                or re.search(r"\bexperience\b|^[’']?\s+(?:of |in |with |building |developing |shipping )", suffix, re.I)
+            )
+            if requirement and int(period[1]) > self.years:
+                issues.append(f"Posting mentions {period[1]} years of experience")
+                break
         if "sponsor" in self.profile.get("work_authorization", "").lower() and location_match(job.location, ["United Kingdom"]):
             if not re.search(r"(?:offer|provide|available|eligible for|support)\w* (?:\w+ ){0,3}sponsorship|sponsorship (?:is )?available", description, re.I) or re.search(
                 r"\b(?:no|not|cannot|without|unable)\b.{0,60}sponsor", description, re.I
             ):
                 issues.append("UK visa sponsorship needs confirmation")
+        if re.search(r"\b(new grad|university grad|intern(ship)?|graduate trainee)\b", job.title, re.I):
+            issues.append("Confirm graduation window and student eligibility")
         score = (30 if title else 0) + (15 if location else 0) + min(45, len(matched) * 10)
         if any(mentions(s, job.title) for s in matched):
             score += 10
