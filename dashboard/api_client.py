@@ -144,7 +144,7 @@ def get_resume_version(rv_id: int) -> Dict[str, Any]:
 
 
 def resume_download_url(rv_id: int) -> str:
-    return f"{BACKEND_URL}/jobs/resume-download/{rv_id}"
+    return f"{os.getenv('PUBLIC_BACKEND_URL', BACKEND_URL)}/jobs/resume-download/{rv_id}"
 
 
 def resume_pdf_bytes(rv_id: int) -> bytes:

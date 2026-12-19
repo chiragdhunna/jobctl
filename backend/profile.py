@@ -42,7 +42,7 @@ class Education(Record):
 class Project(Record):
     name: Fact
     tech: list[Fact] = Field(default_factory=list, max_length=50)
-    description: Short | Fact = ""
+    description: str = Field("", max_length=2000)
     link: Short = ""
 
 
@@ -125,15 +125,14 @@ def load_profile() -> dict:
 
 def save_profile(profile: Profile) -> None:
     PROFILE_PATH.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(dir=PROFILE_PATH.parent, delete=False) as handle:
-        tmp = Path(handle.name)
-        try:
+    handle = tempfile.NamedTemporaryFile(dir=PROFILE_PATH.parent, delete=False)
+    tmp = Path(handle.name)
+    try:
+        with handle:
             handle.write(profile.model_dump_json(indent=2).encode("utf-8"))
-            handle.close()
-            tmp.replace(PROFILE_PATH)
-        finally:
-            handle.close()
-            tmp.unlink(missing_ok=True)
+        tmp.replace(PROFILE_PATH)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def resume_facts(profile: dict | None = None) -> dict:
@@ -208,20 +207,21 @@ _ROLES = {
 
 def role_recommendations(profile: dict | None = None) -> list[dict]:
     """Rank role families by profile evidence, weighting work and projects higher."""
-    facts = resume_facts(profile)
+    facts = load_profile() if profile is None else profile
+    experience = facts.get("experience", [])
     work = " ".join(
-        [s for e in facts["experience"] for s in (e["title"], *e["highlights"])]
-        + [s for p in facts["projects"] for s in (p["name"], p["description"], *p["tech"])]
+        [s for e in experience for s in (e.get("title", ""), *e.get("highlights", []))]
+        + [s for p in facts.get("projects", []) for s in (p.get("name", ""), p.get("description", ""), *p.get("tech", []))]
     ).casefold()
     other = " ".join([
-        facts["summary"], facts["headline"], *facts["certifications"],
-        *(s for group in facts["skills"].values() for s in group),
-        *(v for ed in facts["education"] for v in (ed["degree"], ed["details"])),
+        facts.get("summary", ""), facts.get("headline", ""), *facts.get("certifications", []),
+        *(s for group in facts.get("skills", {}).values() for s in group),
+        *(v for ed in facts.get("education", []) for v in (ed.get("degree", ""), ed.get("details", ""))),
     ]).casefold()
     roles = dict(_ROLES)
-    for role in list(config.load_keywords().get("target_roles") or []) + [e["title"] for e in facts["experience"]]:
-        if role.casefold() not in {r.casefold() for r in roles}:
-            roles[role] = [role]
+    for role in list(config.load_keywords().get("target_roles") or []) + [e.get("title") for e in experience]:
+        if role and role.casefold() not in {r.casefold() for r in roles}:
+            roles[role] = [role.casefold()]
     ranked = []
     for role, groups in roles.items():
         evidence = []
@@ -235,6 +235,9 @@ def role_recommendations(profile: dict | None = None) -> list[dict]:
             else:
                 continue
             evidence.append(match.group())
+        language = {"Python Backend Developer": "python", "Java Developer": "java", "Flutter Developer": "flutter"}.get(role)
+        if language and language not in evidence:
+            continue
         if len(evidence) >= min(2, len(groups)):
             score = weight * 10 if len(groups) > 1 else weight * 30
             ranked.append({"role": role, "score": score, "evidence": evidence})

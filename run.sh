@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 #
 # run.sh — start the INTERACTIVE app:
-#   1. FastAPI backend    (http://localhost:8000)
-#   2. Streamlit dashboard (http://localhost:8501)
+#   1. FastAPI backend    (http://127.0.0.1:8000)
+#   2. Streamlit dashboard (http://127.0.0.1:8501)
 #
 # The discovery/scoring pipeline is deliberately NOT started here — run it
 # separately with ./discover.sh so batch LLM work (slow on Ollama) never
@@ -35,7 +35,7 @@ echo "Initializing database…"
 
 BACKEND_PORT="${BACKEND_PORT:-8000}"
 DASHBOARD_PORT="${DASHBOARD_PORT:-8501}"
-export BACKEND_URL="${BACKEND_URL:-http://localhost:${BACKEND_PORT}}"
+export BACKEND_URL="${BACKEND_URL:-http://127.0.0.1:${BACKEND_PORT}}"
 
 pids=()
 cleanup() {
@@ -49,20 +49,20 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 echo "Starting FastAPI backend on :${BACKEND_PORT}…"
-"$PY" -m uvicorn backend.main:app --host 0.0.0.0 --port "${BACKEND_PORT}" &
+"$PY" -m uvicorn backend.main:app --host 127.0.0.1 --port "${BACKEND_PORT}" &
 pids+=($!)
 
 sleep 3
 
 echo "Starting Streamlit dashboard on :${DASHBOARD_PORT}…"
 "$PY" -m streamlit run dashboard/app.py \
-  --server.port "${DASHBOARD_PORT}" --server.address 0.0.0.0 &
+  --server.port "${DASHBOARD_PORT}" --server.address 127.0.0.1 &
 pids+=($!)
 
 echo ""
 echo "──────────────────────────────────────────────────────────"
-echo "  Backend   : http://localhost:${BACKEND_PORT}  (docs at /docs)"
-echo "  Dashboard : http://localhost:${DASHBOARD_PORT}"
+echo "  Backend   : http://127.0.0.1:${BACKEND_PORT}  (docs at /docs)"
+echo "  Dashboard : http://127.0.0.1:${DASHBOARD_PORT}"
 echo ""
 echo "  Fresh jobs?  ./discover.sh          (one discovery+scoring cycle)"
 echo "               ./discover.sh --loop   (keep running on the interval)"

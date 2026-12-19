@@ -96,26 +96,19 @@ for j in jobs[:RENDER_CAP]:
             with bcols[0]:
                 st.link_button("🔗 Open posting", j["url"] or "#", width="stretch")
             with bcols[1]:
-                if st.button("📄 Tailor resume", key=f"tailor_{j['id']}", width="stretch",
-                             help="LLM-tailored to this JD (slow on Ollama, seconds on Gemini)"):
-                    with st.spinner("Tailoring resume to this job…"):
-                        try:
-                            res = api.tailor_resume(j["id"], force_tailor=True)
-                            st.session_state[f"rv_{j['id']}"] = res.get("resume_version_id")
-                            if not res.get("compiled"):
-                                st.warning("Generated the LaTeX, but PDF compile failed — "
-                                           "check that tectonic/pdflatex is installed.")
-                        except api.APIError as exc:
-                            st.error(str(exc))
+                if st.button("Tailor CV", key=f"tailor_{j['id']}", width="stretch"):
+                    try:
+                        packet = api._req("POST", "/studio/packet", json={"job_id": j["id"]})
+                        st.session_state[f"rv_{j['id']}"] = packet["resume_version_id"]
+                        st.session_state[f"letter_{j['id']}"] = packet["cover_letter"]
+                    except api.APIError as exc:
+                        st.error(str(exc))
             with bcols[2]:
-                if st.button("📎 Quick resume", key=f"quick_{j['id']}", width="stretch",
-                             help="Instant: compiles your base resume, no LLM"):
-                    with st.spinner("Compiling base resume…"):
-                        try:
-                            res = api.tailor_resume(j["id"], force_tailor=False)
-                            st.session_state[f"rv_{j['id']}"] = res.get("resume_version_id")
-                        except api.APIError as exc:
-                            st.error(str(exc))
+                if st.button("Show JD", key=f"jd_{j['id']}", width="stretch"):
+                    try:
+                        st.session_state[f"jd_{j['id']}"] = api.get_job(j["id"])["description_raw"]
+                    except api.APIError as exc:
+                        st.error(str(exc))
             with bcols[3]:
                 if j["status"] == "applied":
                     if st.button("↩ Not applied", key=f"undo_{j['id']}", width="stretch"):
@@ -137,9 +130,21 @@ for j in jobs[:RENDER_CAP]:
                     except api.APIError as exc:
                         st.error(str(exc))
 
+            if letter := st.session_state.get(f"letter_{j['id']}"):
+                with st.expander("Cover letter", expanded=True):
+                    st.text(letter)
+            if jd := st.session_state.get(f"jd_{j['id']}"):
+                with st.expander("Job description", expanded=True):
+                    st.text(jd)
             if details.get("matched_skills") or details.get("gaps"):
                 with st.expander("Why this score"):
-                    if details.get("matched_skills"):
+                    if letter := st.session_state.get(f"letter_{j['id']}"):
+                with st.expander("Cover letter", expanded=True):
+                    st.text(letter)
+            if jd := st.session_state.get(f"jd_{j['id']}"):
+                with st.expander("Job description", expanded=True):
+                    st.text(jd)
+            if details.get("matched_skills"):
                         st.markdown("**You match:** " + ", ".join(details["matched_skills"][:12]))
                     if details.get("gaps"):
                         st.markdown("**Gaps to address:** " + ", ".join(details["gaps"][:8]))

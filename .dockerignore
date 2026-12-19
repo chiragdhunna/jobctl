@@ -1,0 +1,16 @@
+.git
+.env
+*.env
+venv
+.venv
+data
+logs
+browser_profiles
+.pw-profiles
+**/__pycache__
+*.db*
+credentials.json
+client_secret*.json
+token.json
+gmail*.json
+.pytest_cache

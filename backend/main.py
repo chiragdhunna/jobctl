@@ -7,11 +7,14 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 import logging
 
 from backend.db.session import init_db
+from backend.routers import studio
 from backend.routers import agents as agents_router
 from backend.routers import applications as applications_router
 from backend.routers import debug as debug_router
@@ -33,11 +36,25 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="jobctl",
-    version="0.1.0",
-    description="Local, fully-automated job application system.",
+    version="0.2.0",
+    description="Local job discovery, matching, CVs, applications and outreach.",
     lifespan=lifespan,
 )
 
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "backend", "testserver"])
+
+
+@app.middleware("http")
+async def local_requests(request: Request, call_next):
+    # The dashboard calls the API server-to-server. Block cross-site browser writes.
+    if request.method != "GET" and request.headers.get("origin") and request.headers.get("origin") != str(request.base_url).rstrip("/"):
+        return JSONResponse({"detail": "Cross-site request denied"}, status_code=403)
+    response = await call_next(request)
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+app.include_router(studio.router)
 app.include_router(settings_router.router)
 app.include_router(jobs_router.router)
 app.include_router(applications_router.router)
