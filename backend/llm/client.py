@@ -1,120 +1,128 @@
-"""LLMClient: provider selection + automatic fallback.
-
-Resolution rules (driven by LLM_PROVIDER in .env, default "auto"):
-
-  gemini  -> Gemini only (raises if a call fails; explicit choice, no fallback)
-  ollama  -> Ollama only
-  auto    -> Gemini as primary if GEMINI_API_KEY is set, otherwise Ollama;
-             if a Gemini call fails (rate limit / network / invalid key),
-             automatically fall back to Ollama and log the fallback.
-
-Public surface:
-  generate(prompt, expect_json=False) -> str   (module-level convenience)
-  get_client() -> LLMClient                     (process-wide singleton)
-"""
+"""Text generation with at most one cloud attempt, then a local Ollama attempt."""
 
 from __future__ import annotations
 
+import json
 import logging
-from typing import Optional, Tuple
+import math
+import threading
+import time
+from typing import Optional
 
 from backend import config
-from backend.llm.gemini_provider import GeminiError, GeminiProvider
+from backend.llm.gemini_provider import GeminiProvider
+from backend.llm.hosted import AnthropicProvider, HostedError, OpenAIProvider
 from backend.llm.ollama_provider import OllamaError, OllamaProvider
 
 logger = logging.getLogger("jobctl.llm")
 
-_PROVIDER_ERRORS = (GeminiError, OllamaError)
-
 
 class LLMError(RuntimeError):
-    """Raised when generation fails on the active provider (and any fallback)."""
+    """No usable model response."""
+
+
+def _validate(text: str, expect_json: bool) -> str:
+    if not expect_json:
+        return text
+    if text.startswith("```") and text.endswith("```"):
+        text = text[3:-3].removeprefix("json").strip()
+    try:
+        if isinstance(json.loads(text), (dict, list)):
+            return text
+    except (ValueError, RecursionError):
+        pass
+    raise LLMError("Expected a JSON object or list")
 
 
 class LLMClient:
     def __init__(self, provider_setting: Optional[str] = None) -> None:
-        self.provider_setting = (provider_setting or config.LLM_PROVIDER or "auto").lower()
+        self.provider_setting = (provider_setting or config.LLM_PROVIDER).lower()
         self.gemini = GeminiProvider()
         self.ollama = OllamaProvider()
-
-    # -- resolution --------------------------------------------------------- #
-    def _primary_and_fallback(self):
-        """Return (primary_provider, fallback_provider_or_None)."""
-        setting = self.provider_setting
-        if setting == "gemini":
-            return self.gemini, None
-        if setting == "ollama":
-            return self.ollama, None
-        # auto
-        if self.gemini.available():
-            return self.gemini, self.ollama
-        return self.ollama, None
+        self.hosted = {
+            "gemini": self.gemini,
+            "openai": OpenAIProvider(config.OPENAI_API_KEY, config.OPENAI_MODEL),
+            "anthropic": AnthropicProvider(config.ANTHROPIC_API_KEY, config.ANTHROPIC_MODEL),
+        }
+        self._primary = self.provider_setting
+        if self._primary == "auto":
+            self._primary = "gemini" if self.gemini.available() else "ollama"
+        self._cloud_lock = threading.Lock()
+        self._retry_at = 0.0
+        self._reason: Optional[str] = None
+        self.last_used: Optional[str] = None
 
     def active_provider_name(self) -> str:
-        primary, _ = self._primary_and_fallback()
-        return primary.name
+        if self._primary == "ollama" or self._retry_at > time.monotonic():
+            return "ollama"
+        return self._primary if self._primary in self.hosted else "invalid"
 
-    # -- generation --------------------------------------------------------- #
     def generate(self, prompt: str, expect_json: bool = False) -> str:
-        primary, fallback = self._primary_and_fallback()
-        try:
-            return primary.generate(prompt, expect_json=expect_json)
-        except _PROVIDER_ERRORS as exc:
-            if fallback is None:
-                raise LLMError(
-                    f"LLM provider '{primary.name}' failed and no fallback is configured: {exc}"
-                ) from exc
-            logger.warning(
-                "Primary LLM provider '%s' failed (%s). Falling back to '%s'.",
-                primary.name,
-                exc,
-                fallback.name,
-            )
-            try:
-                return fallback.generate(prompt, expect_json=expect_json)
-            except _PROVIDER_ERRORS as exc2:
-                raise LLMError(
-                    f"Both LLM providers failed. {primary.name}: {exc} | "
-                    f"{fallback.name}: {exc2}"
-                ) from exc2
+        if self.active_provider_name() == "invalid":
+            raise LLMError("Invalid LLM_PROVIDER. Choose auto, ollama, gemini, openai or anthropic.")
+        primary = self.hosted.get(self._primary)
+        if primary:
+            # Serialize cloud calls to avoid a burst on quota exhaustion.
+            with self._cloud_lock:
+                if time.monotonic() >= self._retry_at:
+                    try:
+                        text = _validate(primary.generate(prompt, expect_json), expect_json)
+                    except (HostedError, LLMError) as exc:
+                        wait = max(config.LLM_COOLDOWN_SECONDS, getattr(exc, "retry_after", 0))
+                        self._reason = f"{primary.name} failed ({exc})"
+                        self._retry_at = time.monotonic() + wait
+                        logger.warning("%s. Using Ollama for %ds.", self._reason, wait)
+                    else:
+                        self._reason = None
+                        self.last_used = primary.name
+                        return text
 
-    # -- introspection (for the dashboard/settings status view) ------------- #
+        try:
+            text = _validate(self.ollama.generate(prompt, expect_json), expect_json)
+        except (OllamaError, LLMError) as exc:
+            prefix = f"{self._reason}. " if self._reason else ""
+            raise LLMError(f"{prefix}Ollama failed ({exc})") from None
+        self.last_used = "ollama"
+        return text
+
     def status(self) -> dict:
-        primary, fallback = self._primary_and_fallback()
+        """This process only. No inference, remote calls or paid probes."""
+        try:
+            installed = self.ollama.installed()
+            local_error = None
+        except OllamaError as exc:
+            installed = {}
+            local_error = str(exc)
         return {
             "provider_setting": self.provider_setting,
-            "active_provider": primary.name,
-            "fallback_provider": fallback.name if fallback else None,
-            "gemini": {
-                "available": self.gemini.available(),
-                "model": self.gemini.model_name,
+            "active_provider": self.active_provider_name(),
+            "last_used": self.last_used,
+            "fallback_provider": "ollama" if self._primary in self.hosted else None,
+            "cooldown_seconds": max(0, math.ceil(self._retry_at - time.monotonic())),
+            "fallback_reason": self._reason,
+            **{
+                name: {"available": p.available(), "model": p.model_name}
+                for name, p in self.hosted.items()
             },
             "ollama": {
-                "host": self.ollama.host,
-                "model": self.ollama.model,
-                "reachable": self.ollama.is_reachable(),
+                "host": self.ollama.host, "model": self.ollama.model,
+                "selected": self.ollama.selected, "installed": sorted(installed),
+                "reachable": local_error is None, "error": local_error,
             },
         }
 
 
-# --------------------------------------------------------------------------- #
-# Process-wide singleton + convenience function                               #
-# --------------------------------------------------------------------------- #
 _client: Optional[LLMClient] = None
+_client_lock = threading.Lock()
 
 
 def get_client() -> LLMClient:
     global _client
-    if _client is None:
-        _client = LLMClient()
-        logger.info(
-            "LLM client initialized (setting=%s, active=%s).",
-            _client.provider_setting,
-            _client.active_provider_name(),
-        )
-    return _client
+    with _client_lock:
+        if _client is None:
+            _client = LLMClient()
+        return _client
 
 
 def generate(prompt: str, expect_json: bool = False) -> str:
-    """Route a single prompt through the active provider (with fallback)."""
     return get_client().generate(prompt, expect_json=expect_json)

@@ -1,113 +1,149 @@
-"""Ollama provider (local fallback).
-
-Talks to a locally-running Ollama server via its HTTP ``/api/generate`` endpoint.
-For ``expect_json=True`` we pass ``format: "json"`` because local models are less
-reliable than Gemini at strict JSON without it.
-
-If Ollama isn't reachable we raise :class:`OllamaUnavailableError` with an
-actionable message rather than failing silently.
-"""
+"""Local Ollama generation. Runtime selection reads installed models only."""
 
 from __future__ import annotations
 
-import logging
+import re
+import threading
 from typing import Optional
 
 import requests
 
 from backend import config
+from backend.llm.models import SHORTLIST, choose_model, hardware
 
-logger = logging.getLogger("jobctl.llm.ollama")
+_LOCAL_HOST = re.compile(r"https?://(?:localhost|127\.0\.0\.1|\[::1\]|host\.docker\.internal)(?::\d{1,5})?", re.I)
+_GENERATION = threading.Lock()
 
 
 class OllamaError(RuntimeError):
-    """Generic Ollama failure (bad model, HTTP error, empty response)."""
+    """A safe, actionable message for the dashboard."""
 
 
 class OllamaUnavailableError(OllamaError):
-    """Ollama server could not be reached at the configured host."""
+    """The local daemon is unreachable."""
 
 
 class OllamaProvider:
     name = "ollama"
 
     def __init__(
-        self,
-        host: Optional[str] = None,
-        model: Optional[str] = None,
-        timeout: Optional[int] = None,
+        self, host: Optional[str] = None, model: Optional[str] = None, timeout: Optional[int] = None,
     ) -> None:
-        self.host = (host or config.OLLAMA_HOST).rstrip("/")
+        host = (host or config.OLLAMA_HOST).rstrip("/")
+        if "://" not in host:
+            host = "http://" + host
+        self.host = host if _LOCAL_HOST.fullmatch(host) else ""
         self.model = model or config.OLLAMA_MODEL
-        # Default comes from OLLAMA_TIMEOUT in .env (600s). Long generations
-        # (tailored resume LaTeX) routinely exceed a couple of minutes on CPU.
+        self.selected: Optional[str] = None
         self.timeout = timeout if timeout is not None else config.OLLAMA_TIMEOUT
 
-    def is_reachable(self) -> bool:
-        """Quick liveness check used by the dashboard/settings status view."""
+    def _request(self, endpoint: str, payload: Optional[dict] = None, timeout: float = 2) -> dict:
+        if not self.host:
+            raise OllamaError("Use a local OLLAMA_HOST such as http://127.0.0.1:11434")
         try:
-            resp = requests.get(f"{self.host}/api/tags", timeout=3)
-            return resp.status_code == 200
+            with requests.Session() as session:
+                session.trust_env = False  # Never route local prompts through a proxy.
+                response = session.request(
+                    "POST" if payload is not None else "GET",
+                    f"{self.host}/api/{endpoint}", json=payload,
+                    timeout=(0.3 if endpoint == "tags" else 1, timeout), allow_redirects=False,
+                )
+        except requests.Timeout:
+            if endpoint != "generate":
+                raise OllamaUnavailableError("No response from Ollama. Check 'ollama serve'.") from None
+            raise OllamaError(f"Ollama timed out after {timeout}s. Try a smaller model.") from None
         except requests.RequestException:
+            raise OllamaUnavailableError("Start Ollama with 'ollama serve'.") from None
+        if response.status_code == 404:
+            self.selected = None
+            raise OllamaError("Model or endpoint missing. Check 'ollama list' and OLLAMA_MODEL.")
+        if response.status_code != 200:
+            raise OllamaError(f"Ollama returned HTTP {response.status_code}. Check daemon logs.")
+        try:
+            data = response.json()
+        except ValueError:
+            raise OllamaError("Invalid Ollama response") from None
+        if not isinstance(data, dict) or "error" in data:
+            raise OllamaError("Ollama request failed. Check the selected model and available RAM.")
+        return data
+
+    def installed(self) -> dict[str, float]:
+        """Installed local model names mapped to actual decimal GB on disk."""
+        models = self._request("tags", timeout=1).get("models")
+        if not isinstance(models, list):
+            raise OllamaError("Invalid Ollama model list")
+        return {
+            row["name"]: row["size"] / 10**9
+            for row in models
+            if isinstance(row, dict) and isinstance(row.get("name"), str)
+            and isinstance(row.get("size"), (float, int)) and row["size"] > 0
+            and not row.get("remote_host") and not row.get("remote_model")
+            and "cloud" not in row["name"].lower()
+        }
+
+    def is_reachable(self) -> bool:
+        try:
+            self.installed()
+            return True
+        except OllamaError:
             return False
 
     def available(self) -> bool:
         return self.is_reachable()
 
+    def _select(self) -> str:
+        if self.model != "auto":
+            if "cloud" in self.model.lower():
+                raise OllamaError("Choose a local OLLAMA_MODEL tag.")
+            return self.model
+        installed = self.installed()
+        if not SHORTLIST.keys() & installed.keys():
+            raise OllamaError(
+                "No supported model installed. Run 'python -m backend.llm.advisor' or pin OLLAMA_MODEL."
+            )
+        # A running model already occupies RAM. Reuse it without double counting.
+        running = self._request("ps").get("models") or []
+        if isinstance(running, list):
+            loaded = [row.get("name") for row in running if isinstance(row, dict)]
+            for tag in SHORTLIST:
+                if tag in installed and tag in loaded:
+                    return tag
+        selected = choose_model(installed, hardware())
+        if not selected:
+            raise OllamaError(
+                "Insufficient free memory for automatic selection. Close heavy apps and run "
+                "'python -m backend.llm.advisor'."
+            )
+        return selected
+
     def generate(self, prompt: str, expect_json: bool = False) -> str:
-        # Explicit num_ctx: Ollama's default (~4k tokens) silently TRUNCATES
-        # longer prompts — the model loses the instructions and produces
-        # garbage. See OLLAMA_NUM_CTX in .env.
-        payload = {
-            "model": self.model,
-            "prompt": prompt,
-            "stream": False,
-            "options": {"num_ctx": config.OLLAMA_NUM_CTX},
-        }
-        if expect_json:
-            payload["format"] = "json"
-        approx_tokens = len(prompt) // 4  # rough heuristic
-        if approx_tokens > (config.OLLAMA_NUM_CTX * 3) // 4:
-            logger.warning(
-                "Prompt is ~%d tokens, close to/over num_ctx=%d — Ollama may "
-                "truncate the prompt or cut the output short. Raise "
-                "OLLAMA_NUM_CTX in .env if results look wrong.",
-                approx_tokens,
-                config.OLLAMA_NUM_CTX,
-            )
+        if len(prompt) > config.OLLAMA_NUM_CTX * 4:
+            raise OllamaError("Prompt likely exceeds OLLAMA_NUM_CTX. Shorten it or increase the context.")
+        if not _GENERATION.acquire(timeout=self.timeout):
+            raise OllamaError("Another local generation is still running.")
         try:
-            resp = requests.post(
-                f"{self.host}/api/generate", json=payload, timeout=self.timeout
-            )
-        except requests.ConnectionError as exc:
-            raise OllamaUnavailableError(
-                f"Ollama not reachable at {self.host}. Is it running? Start it with "
-                f"`ollama serve` and pull a model with `ollama pull {self.model}`."
-            ) from exc
-        except requests.Timeout as exc:
-            raise OllamaError(
-                f"Ollama timed out after {self.timeout}s while generating with "
-                f"'{self.model}'. Long outputs (e.g. a tailored resume in LaTeX) can "
-                f"exceed this on CPU-only machines. Fix: increase OLLAMA_TIMEOUT in "
-                f".env, use a faster model, or set GEMINI_API_KEY to use Gemini."
-            ) from exc
-        except requests.RequestException as exc:
-            raise OllamaError(f"Ollama request failed: {exc}") from exc
-
-        if resp.status_code == 404:
-            raise OllamaError(
-                f"Ollama model '{self.model}' not found. Pull it with "
-                f"`ollama pull {self.model}`."
-            )
-        if resp.status_code != 200:
-            raise OllamaError(f"Ollama returned HTTP {resp.status_code}: {resp.text[:200]}")
-
-        try:
-            data = resp.json()
-        except ValueError as exc:
-            raise OllamaError("Ollama returned a non-JSON envelope") from exc
-
-        text = (data or {}).get("response", "")
-        if not text:
+            tag = self._select()
+            # A local alias can refer to a cloud-backed model. Check before sending text.
+            details = self._request("show", {"model": tag}, timeout=5)
+            if details.get("remote_host") or details.get("remote_model"):
+                raise OllamaError("Cloud-backed Ollama models are disabled. Choose a local model.")
+            self.selected = tag
+            payload = {
+                "model": tag, "prompt": prompt, "stream": False, "think": False,
+                "keep_alive": "2m",
+                "options": {
+                    "num_ctx": config.OLLAMA_NUM_CTX, "num_thread": config.OLLAMA_NUM_THREAD,
+                    "num_predict": 1536 if expect_json else 4096,
+                },
+            }
+            if expect_json:
+                payload["format"] = "json"
+            data = self._request("generate", payload, self.timeout)
+        finally:
+            _GENERATION.release()
+        text = data.get("response")
+        if data.get("done_reason") == "length" or not data.get("done"):
+            raise OllamaError("Ollama returned an incomplete answer. Shorten the prompt.")
+        if not isinstance(text, str) or not text.strip():
             raise OllamaError("Ollama returned an empty response")
         return text.strip()

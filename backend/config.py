@@ -34,30 +34,28 @@ BASE_RESUME_PATH = CONFIG_DIR / "base_resume_data.json"
 # --------------------------------------------------------------------------- #
 # Environment-backed settings                                                  #
 # --------------------------------------------------------------------------- #
-GEMINI_API_KEY: str = (os.getenv("GEMINI_API_KEY") or "").strip()
-GEMINI_MODEL: str = (os.getenv("GEMINI_MODEL") or "gemini-2.0-flash").strip()
+def _bounded_int(name: str, default: int, minimum: int, maximum: int) -> int:
+    try:
+        return min(maximum, max(minimum, int(os.getenv(name) or default)))
+    except ValueError:
+        return default
 
-LLM_PROVIDER: str = (os.getenv("LLM_PROVIDER") or "auto").strip().lower()
-OLLAMA_HOST: str = (os.getenv("OLLAMA_HOST") or "http://localhost:11434").strip().rstrip("/")
-OLLAMA_MODEL: str = (os.getenv("OLLAMA_MODEL") or "llama3.1:8b").strip()
 
-# Per-request timeout for Ollama generation. Long-form outputs (a full tailored
-# resume in LaTeX) can take many minutes on CPU-only machines — far longer than
-# short JSON scoring calls. Raise this if resume generation times out.
-try:
-    OLLAMA_TIMEOUT: int = int(os.getenv("OLLAMA_TIMEOUT", "600") or 600)
-except ValueError:
-    OLLAMA_TIMEOUT = 600
+LLM_PROVIDER = (os.getenv("LLM_PROVIDER") or "auto").strip().lower()
+LLM_CLOUD_TIMEOUT = _bounded_int("LLM_CLOUD_TIMEOUT", 45, 1, 300)
+LLM_COOLDOWN_SECONDS = _bounded_int("LLM_COOLDOWN_SECONDS", 300, 1, 86400)
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
+GEMINI_MODEL = (os.getenv("GEMINI_MODEL") or "gemini-3.1-flash-lite").strip()
+OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "").strip()
+OPENAI_MODEL = (os.getenv("OPENAI_MODEL") or "gpt-5.4-mini").strip()
+ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "").strip()
+ANTHROPIC_MODEL = (os.getenv("ANTHROPIC_MODEL") or "claude-sonnet-5-5").strip()
 
-# Context window (tokens) for Ollama requests. Ollama's DEFAULT (~4096) is too
-# small for the resume-tailoring prompt (owner instructions + base resume LaTeX
-# + JD ≈ 5-6k tokens) and Ollama SILENTLY truncates over-long prompts — the
-# model never sees the instructions and emits structureless garbage. Raising
-# this costs RAM (roughly 1-2 GB extra for an 8B model at 16k).
-try:
-    OLLAMA_NUM_CTX: int = int(os.getenv("OLLAMA_NUM_CTX", "16384") or 16384)
-except ValueError:
-    OLLAMA_NUM_CTX = 16384
+OLLAMA_HOST = (os.getenv("OLLAMA_HOST") or "http://127.0.0.1:11434").strip().rstrip("/")
+OLLAMA_MODEL = (os.getenv("OLLAMA_MODEL") or "auto").strip()
+OLLAMA_TIMEOUT = _bounded_int("OLLAMA_TIMEOUT", 180, 1, 1800)
+OLLAMA_NUM_CTX = _bounded_int("OLLAMA_NUM_CTX", 8192, 2048, 131072)
+OLLAMA_NUM_THREAD = _bounded_int("OLLAMA_NUM_THREAD", min(4, max(1, (os.cpu_count() or 2) // 2)), 1, 128)
 
 # How many LLM "repair" passes to attempt when generated resume LaTeX fails to
 # compile. Each pass is one extra LLM call (slow on CPU Ollama). If repairs
@@ -110,22 +108,16 @@ except ValueError:
     MAX_APPLICATIONS_PER_RUN = 10
 
 
-def _as_bool(val: str, default: bool = False) -> bool:
-    if val is None:
-        return default
-    return str(val).strip().lower() in ("1", "true", "yes", "on")
-
-
-# When True, automation fills forms but does NOT click final submit — lets you
-# verify the flow safely before applying for real.
-AUTOMATION_DRY_RUN: bool = _as_bool(os.getenv("AUTOMATION_DRY_RUN"), default=False)
+# Only an explicit false value permits live submission. Typos stay in dry run.
+AUTOMATION_DRY_RUN = os.getenv("AUTOMATION_DRY_RUN", "").strip().lower() not in ("0", "false", "no", "off")
 
 # --------------------------------------------------------------------------- #
 # Defaults                                                                     #
 # --------------------------------------------------------------------------- #
 DEFAULT_PLATFORM_TOGGLES: Dict[str, bool] = {
-    "linkedin": True,
-    "indeed": True,
+    "linkedin": False,
+    "indeed": False,
+    "ashby": True,
     "greenhouse": True,
     "lever": True,
     "workday": True,
@@ -150,7 +142,7 @@ DEFAULT_SOURCE_TOGGLES: Dict[str, bool] = {
 # (overriding the keywords.yaml defaults when set).
 RUNTIME_SETTING_KEYS = ("score_threshold", "platform_toggles", "source_toggles", "run_interval_minutes")
 
-_VALID_PROVIDERS = ("auto", "gemini", "ollama")
+_VALID_PROVIDERS = ("auto", "gemini", "ollama", "openai", "anthropic")
 
 
 # --------------------------------------------------------------------------- #
@@ -173,7 +165,14 @@ def load_base_resume_data() -> Dict[str, Any]:
 
 
 def target_roles() -> List[str]:
-    return list(load_keywords().get("target_roles", []) or [])
+    kw = load_keywords()
+    if kw.get("use_resume_roles", True):
+        from backend.profile import role_recommendations, load_profile
+
+        roles = [r["role"] for r in role_recommendations(load_profile())][:6]
+        if roles:
+            return roles
+    return list(kw.get("target_roles", []) or [])
 
 
 def target_locations() -> List[str]:
@@ -235,10 +234,8 @@ def active_provider_name() -> str:
 
     For ``auto``: Gemini if a key is present, else Ollama.
     """
-    if LLM_PROVIDER == "gemini":
-        return "gemini"
-    if LLM_PROVIDER == "ollama":
-        return "ollama"
+    if LLM_PROVIDER != "auto":
+        return LLM_PROVIDER if provider_setting_is_valid() else "invalid"
     return "gemini" if GEMINI_API_KEY else "ollama"
 
 

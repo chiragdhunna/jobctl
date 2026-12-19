@@ -24,17 +24,39 @@ config_comment("llm engine")
 try:
     status = api.llm_status()
     c1, c2, c3 = st.columns(3)
-    c1.metric("Active provider", status.get("active_provider", "?").upper())
-    gem, oll = status.get("gemini", {}), status.get("ollama", {})
-    c2.metric("Gemini", "Configured" if gem.get("available") else "Not set")
+    active = status.get("active_provider", "?")
+    oll = status.get("ollama", {})
+    c1.metric("Next provider", active.upper())
+    c2.metric("Last successful call", (status.get("last_used") or "None yet").title())
     c3.metric("Ollama", "Reachable" if oll.get("reachable") else "Unreachable")
     st.caption(
-        f"Setting `{status.get('provider_setting')}` · Gemini `{gem.get('model')}` · "
-        f"Ollama `{oll.get('model')}` @ `{oll.get('host')}`"
+        f"API process · LLM_PROVIDER=`{status.get('provider_setting')}` · "
+        f"Ollama `{oll.get('selected') or oll.get('model')}` · "
+        f"{len(oll.get('installed', []))} local models installed"
     )
-    if status.get("active_provider") == "ollama" and not oll.get("reachable"):
-        st.warning("Ollama is active but unreachable — run `ollama serve` and pull a "
-                   "model, or set GEMINI_API_KEY for faster scoring/tailoring.")
+    if status.get("cooldown_seconds"):
+        st.warning(f"{status['fallback_reason']}. Retrying the hosted provider in "
+                   f"{status['cooldown_seconds']} seconds.")
+    if active == "invalid":
+        st.error("Check LLM_PROVIDER in .env and restart the API and workers.")
+    elif active != "ollama" and not status.get(active, {}).get("available"):
+        st.warning(f"{active.upper()}_API_KEY is missing. Generation will fall back to Ollama.")
+    if oll.get("error"):
+        st.warning(oll["error"])
+    elif not oll.get("installed"):
+        st.warning("No local models installed. Use the model advisor below.")
+    with st.expander("Model advisor and provider configuration"):
+        st.markdown("Run this in the project directory to check memory, installed models and "
+                    "current sizes from Ollama. Add `--offline` to skip the website.")
+        st.code("python -m backend.llm.advisor", language="bash")
+        st.caption("Choose LLM_PROVIDER in .env and restart the API and workers. "
+                   "Use ollama for local generation. In auto mode a Gemini key enables "
+                   "hosted generation. Hosted providers receive prompts and may bill you.")
+        st.table([
+            {"Provider": key, "Model": status[key]["model"],
+             "Key": "Set" if status[key]["available"] else "Missing"}
+            for key in ("gemini", "openai", "anthropic") if key in status
+        ])
 except api.APIError as exc:
     st.warning(f"Couldn't load LLM status: {exc}")
 
