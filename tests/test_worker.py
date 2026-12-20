@@ -237,6 +237,33 @@ def test_experience_screening(phrase):
     assert "years" in " ".join(result["gaps"])
 
 
+def test_greenhouse_can_replace_file_input_during_upload(monkeypatch, tmp_path):
+    from playwright.sync_api import sync_playwright, Error
+    monkeypatch.setattr(runner.config, "AUTOMATION_DRY_RUN", False)
+    cv = tmp_path / "cv.pdf"
+    cv.write_bytes(b"%PDF-1.4")
+    html = """
+      <form id="application-form" onsubmit="event.preventDefault();document.body.innerHTML='Application submitted'">
+        <input type=text aria-label="Email" required>
+        <input type=file id=resume onchange="this.remove()">
+        <button>Submit application</button>
+      </form>"""
+    with sync_playwright() as pw:
+        try:
+            browser = pw.chromium.launch()
+        except Error as exc:
+            if "Executable doesn't exist" in str(exc):
+                pytest.skip("Install Chromium to test forms")
+            raise
+        try:
+            page = browser.new_page(offline=True, service_workers="block")
+            page.route("**/*", lambda route: route.fulfill(status=200, body=html, content_type="text/html"))
+            j = posting(source="greenhouse", url="https://job-boards.greenhouse.io/team/jobs/1")
+            assert "Confirmed" in forms.submit(page, j, {"pdf_path": str(cv)}, PROFILE, lambda: False)
+        finally:
+            browser.close()
+
+
 def test_review_required_before_retry(db):
     job = posting(status="queued")
     db.add(job)

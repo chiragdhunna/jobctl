@@ -21,7 +21,8 @@ HOSTS = {
 }
 RECEIPT = re.compile(
     r"thank you for (?:your application|applying)|application (?:has been |was )?(?:received|submitted)"
-    r"|we(?:'ve| have)? received your application", re.I,
+    r"|we(?:'ve|’ve| have)? received your application|application successfully submitted"
+    r"|your application (?:has been |was )?successfully (?:received|submitted)", re.I,
 )
 SUBMIT = re.compile(r"^(?:submit(?: my| your)? application|submit)$", re.I)
 CHALLENGE = (
@@ -113,7 +114,7 @@ def _choose(field, label, answer, profile, page):
         else:
             pattern = re.compile(r"^\s*" + re.escape(answer) + r"\s*$", re.I)
         match = options.filter(has_text=pattern)
-        match.first.wait_for(state="visible", timeout=4500)
+        match.first.wait_for(state="visible", timeout=8000)
         if match.count() != 1:
             raise Review("Ambiguous option for " + label)
         match.click()
@@ -234,7 +235,9 @@ def submit(page, job, packet, profile, stopped):
     state = set()
     for _ in range(9):
         check()
-        root = page.locator('form:has(input[type="file"]), form:has(input[type="email"])').first
+        # Greenhouse replaces file inputs after upload and uses type=text for
+        # email. A locator depending on these children would lose the form.
+        root = page.locator('form#application-form, form:has(input[type="file"]), form:has(input[type="email"])').first
         if job.source == "ashby":
             # Ashby's hosted application can use a React container with no
             # form element. Scope it to the single verified candidate form.
@@ -251,6 +254,14 @@ def submit(page, job, packet, profile, stopped):
         _fill(root, packet, profile, check, state)
         check()
         button = root.get_by_role("button", name=SUBMIT)
+        if job.source != "workday":
+            try:
+                button.first.wait_for(state="visible", timeout=8000)
+                root.locator('[aria-busy=true]:visible, [role=progressbar]:visible').first.wait_for(
+                    state="hidden", timeout=12000)
+            except Exception as exc:
+                raise Review("Submission not attempted. Check document upload and the submit button.") from exc
+            check()
         if button.count() == 1:
             if "resume" not in state or ("email" not in state and job.source != "workday"):
                 raise Review("Could not verify the résumé upload or email")
@@ -265,10 +276,17 @@ def submit(page, job, packet, profile, stopped):
                 raise Review("The form sends to another site or changes submission method")
             check()
             try:
-                button.click(timeout=6000)
-                page.get_by_text(RECEIPT).first.wait_for(state="visible", timeout=15000)
+                button.click(timeout=8000)
+                page.get_by_text(RECEIPT).first.wait_for(state="visible", timeout=18000)
             except Exception as exc:
-                raise Review("Submission unconfirmed. Check the employer portal and email before retrying.") from exc
+                note = "Check the employer portal and email before retrying."
+                if page.url.startswith(origin + "/") and not page.is_closed():
+                    if page.locator(CHALLENGE).count() or page.get_by_text(
+                            re.compile("verification code|security code|verify your email", re.I)).first.is_visible():
+                        note = "Verification required on the employer site. Check your email and portal."
+                    elif root.locator('[aria-invalid=true]:visible, input:invalid:visible, [role=alert]:visible').count():
+                        note = "The form shows a validation error. Check the portal before retrying."
+                raise Review("Submission unconfirmed. " + note) from exc
             if not page.url.startswith(origin + "/"):
                 raise Review("Check confirmation on the redirected page")
             return "Confirmed on the employer application page"
