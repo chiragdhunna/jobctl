@@ -31,7 +31,7 @@ function renderStatus(s, refresh) {
     s.last_cycle?.matching ? `${s.last_cycle.matching.scored} jobs scored.` : "";
   const pace = s.next_run && running ? "Next search " + when(s.next_run) :
     active ? "Latest step · " + s.stage : s.latest?.message || result || "Start a search to check for new postings.";
-  const detail = live ? `Submissions enabled · Up to ${s.options.cap} per search.` :
+  const detail = live ? `Submissions enabled · Up to ${s.options.cap} per search.${s.options.remember?" Resumes on launch until stopped.":""}` :
     active && s.mode === "preview" ? "Preparing files only. Nothing will be sent." : "Auto-apply is off.";
   const html = `<div><strong class="${live?"live":running?"on":""}">${esc(name)}</strong>
     <p>${esc(detail)} ${esc(pace)}</p></div>
@@ -114,7 +114,8 @@ function runDialog(refresh) {
       <div id="live" class="stack" hidden>
         <h3>Enabled portals</h3><div class="grid" id="portals">${state.portals.map(p=>check(p,p,true)).join("")}</div>
         <p class="danger">This mode can submit applications to employers. It only uses jobs seen again during this run. Unknown questions require review.</p>
-        ${check("approve","I authorize real submissions for this session.")}
+        ${check("remember","Resume auto-apply when I reopen jobctl.py until I click Stop.")}
+        ${check("approve","I authorize real submissions with these settings.")}
       </div>
     </div>
     <p id="block" class="error"></p>
@@ -124,7 +125,10 @@ function runDialog(refresh) {
     const result = {mode, continuous:$("#repeat").checked};
     if (mode !== "discover") Object.assign(result, {max_age_hours:+$("#window").value,
       include_undated:$("#undated").checked,cap:+$("#cap").value});
-    if (mode === "live") result.platforms = all("#portals input:checked").map(i=>i.id);
+    if (mode === "live") {
+      result.platforms = all("#portals input:checked").map(i=>i.id);
+      result.remember = result.continuous && $("#remember").checked;
+    }
     return result;
   }
   let version = 0;
@@ -153,6 +157,7 @@ function runDialog(refresh) {
     const live = mode === "live";
     $("#batch").hidden = mode === "discover";
     $("#live").hidden = !live;
+    $("#remember").disabled = !$("#repeat").checked;
     $("#mode-note").textContent = {
       discover:"Search public sources and rank jobs locally. No applications will be sent.",
       preview:"Prepare PDFs for new matches without saved versions. No applications will be sent.",

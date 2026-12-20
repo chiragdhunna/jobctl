@@ -59,12 +59,12 @@ Open the [dashboard](http://127.0.0.1:8501) and keep the terminal running. The [
 **The first run**
 
 1. Open **My CV → Review profile**. Check the prefilled facts carefully. The tracked files in `config/` may describe another person. Save an unconfirmed draft or check the confirmation box when everything is accurate.
-2. Expand **Why these roles?** to see the evidence behind your recommended roles. The six strongest role families guide discovery. Edit [keywords.yaml](config/keywords.yaml) for locations, employers and fallback titles.
+2. Expand **Why these roles?** to see the evidence behind your recommended roles. Discovery and scoring share the same role list. Software development experience expands the search to Software Engineer, Software Developer, SDE and SWE titles, even when specializations rank first. Edit [keywords.yaml](config/keywords.yaml) for locations, employers and fallback titles.
 3. Choose **Jobs → Start search → Find and rank jobs only**. Open a match and select **Build CV and letter**. Jobs with saved PDFs show **CV ready**.
 4. To prepare a batch, click **Stop**, then **Start search → Find jobs and prepare CVs and letters**. Preview skips matches with a saved version. It never opens an application form or uploads a document.
 
 > [!IMPORTANT]
-> **Live submission is a separate action.** Install the browser with `python -m playwright install chromium`, confirm your profile, set `AUTOMATION_DRY_RUN=false` in your local `.env` and restart jobctl. Stop any active run. Choose **Start search → Auto-apply to matching jobs**, select portals, review the age, batch limit and repeat setting, authorize this session and click **Start auto-apply**. Live mode may immediately transmit personal data. It never resumes automatically after a restart.
+> **Live submission is a separate action.** Install the browser with `python -m playwright install chromium`, confirm your profile, set `AUTOMATION_DRY_RUN=false` in your local `.env` and restart jobctl. Stop any active run. Choose **Start search → Auto-apply to matching jobs**, select portals, review the age, batch limit and repeat setting, authorize this session and click **Start auto-apply**. Live mode may immediately transmit personal data. By default approval ends with the session. To keep a continuous search active across launches, also select **Resume auto-apply when I reopen jobctl.py until I click Stop**. This stores approval in the local database for this verified applicant and these run options. **Stop** revokes it.
 
 ## Run controls
 
@@ -80,9 +80,11 @@ Run the following commands in a second terminal with the same Python environment
 | `python -m scheduler.runner --once` | Run a separate discovery and ranking pass without starting the API. |
 | `python -m backend.llm.advisor` | Check machine resources, installed models and current model sizes. |
 
-**Keep running** waits for the configured interval after each cycle. The default is 60 minutes. Uncheck it for one pass. The computer and API must stay awake. Closing the dashboard tab leaves the worker running. Ctrl+C in the launch terminal shuts down the server. A separate `python -m scheduler.runner` loop uses its own terminal and stops with Ctrl+C. Run only one coordinator at a time.
+**Keep running** waits for the configured interval after each cycle. The default is 60 minutes. Uncheck it for one pass. The computer must be awake with the API running. Jobctl does not install an operating system startup task. With restart approval, launching `python jobctl.py` restores the live search for the same verified name and email, provided live mode is still enabled. Database lock contention delays a continuous worker by five minutes. Closing the dashboard tab leaves the worker running. Ctrl+C in the launch terminal shuts down the server. A separate `python -m scheduler.runner` loop uses its own terminal and stops with Ctrl+C. Run only one coordinator at a time.
 
 The dashboard checks status every six seconds while visible. **Details → Last search** shows source counts after a completed cycle. **Stop** prevents subsequent actions after the current operation returns. A network call may take time to finish. An already transmitted form cannot be recalled.
+
+**Why jobs missed the queue** shows overlapping reasons from the last search. Saved jobs include historical listings. The queue counts jobs still waiting, while **Applications** holds submitted and review cases. The match score gives up to 30 points for title, 15 for location, 45 for verified technologies and 10 for a matching skill in the title. Two verified technologies contribute 25 points. Broad labels like backend no longer become skills just because they helped identify a role. A high score cannot override a hard exclusion.
 
 **List filters only change what you see.** Best matches shows all dates initially. Select a posting age in **Start search** to set a separate limit for a batch. The estimate counts saved matches under those rules. A fresh search can change the count. For example, three matches older than seven days will display in Jobs while zero qualify for the default batch.
 
@@ -147,7 +149,7 @@ ats_companies:
       cxs_url: https://adobe.wd5.myworkdayjobs.com/wday/cxs/adobe/external_experienced/jobs
 ```
 
-Replace the example career URL with the employer’s actual public page. The career crawler reads static HTTPS pages, checks robots rules, follows one level of same-host job links and limits a scan to eight pages per host and 32 overall. Workday checks the first 20 results per query and limits new detail fetches per tenant. A recent detail record can be reused for 24 hours.
+Replace the example career URL with the employer’s actual public page. The career crawler reads static HTTPS pages, checks robots rules, follows one level of same-host job links and limits a scan to eight pages per host and 32 overall. Workday reads up to eight search terms per tenant. For the first two terms it pages through up to 80 geographically filtered results when the tenant supplies location filters. It checks up to 12 new detail pages per tenant per pass. Recently discovered details may be reused for 24 hours when a listing is still present.
 
 </details>
 
@@ -293,7 +295,7 @@ Tests use temporary databases, local HTML fixtures, synthetic profiles and simul
 
 | Symptom | What to check |
 | --- | --- |
-| **Search stopped** | Launching the server leaves it idle. Click **Start search**. |
+| **Search stopped** | Click **Start search**. Only a previously authorized continuous run can automatically resume when launching jobctl.py. |
 | Many listings and no applications | Check the mode, confirmation, active sources, location, experience gaps, age and undated setting. A recommendation can be too old for live submission. |
 | Form is stuck in review | Check the original site. Add missing exact questions in My CV. Verify the outcome before choosing retry. |
 | Ollama is slow or unavailable | Run the advisor, close memory-heavy applications and check the daemon port. Leave optional AI selection off while resources are tight. |

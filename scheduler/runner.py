@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import hashlib
 import json
 import logging
 import threading
@@ -17,6 +18,7 @@ from typing import Literal
 from filelock import FileLock, Timeout
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import or_, select, update
+from sqlalchemy.exc import OperationalError
 
 from automation import ats_apply
 from backend import config
@@ -43,9 +45,12 @@ class Options(BaseModel):
         default_factory=lambda: list(ats_apply.PORTALS))
     cap: int = Field(default_factory=lambda: max(1, min(config.MAX_APPLICATIONS_PER_RUN, 100)), ge=1, le=100)
     confirm: bool = False
+    remember: bool = False
 
 
 def validate_start(options):
+    if options.remember and not (options.mode == "live" and options.continuous):
+        raise ValueError("Only approved continuous live sessions can resume on launch.")
     if options.mode == "live":
         if config.AUTOMATION_DRY_RUN or not options.confirm:
             raise ValueError("Live mode requires AUTOMATION_DRY_RUN=false and explicit submission approval.")
@@ -53,6 +58,41 @@ def validate_start(options):
             raise ValueError("Select at least one supported portal.")
     if options.mode != "discover" and not load_profile().get("verified"):
         raise ValueError("Confirm your details in My CV before preparing applications.")
+
+
+def _owner(profile):
+    identity = [profile.get("email", "").strip().casefold(), profile.get("name", "").strip().casefold()]
+    if not all(identity) or not profile.get("verified"):
+        raise ValueError("A verified applicant is required.")
+    return hashlib.sha256(json.dumps(identity).encode()).hexdigest()
+
+
+def save_session(db, options=None):
+    """Store only explicit, revocable approval in the local application database."""
+    value = None
+    if options is not None and options.remember:
+        validate_start(options)
+        value = {"owner": _owner(load_profile()), "options": options.model_dump()}
+    crud.set_setting(db, "continuous_session", value)
+    db.commit()
+
+
+def restore_session(db, coordinator):
+    """Only jobctl.py may opt into restoration. Never let tests or imports arm a worker."""
+    saved = crud.get_setting(db, "continuous_session")
+    if not saved:
+        return False
+    try:
+        opts = Options.model_validate(saved["options"])
+        if not opts.remember or saved["owner"] != _owner(load_profile()):
+            raise ValueError("Saved owner or opt-in no longer matches")
+        validate_start(opts)
+        coordinator.start(opts)
+        return True
+    except (KeyError, OSError, TypeError, ValueError):
+        logger.warning("Previous auto-apply approval no longer valid. Review profile and settings.")
+        save_session(db)
+        return False
 
 
 def cycle_lock():
@@ -242,7 +282,7 @@ def _interval():
 
 
 class Worker:
-    """One coordinator per local API. Starting the API never arms live mode."""
+    """One coordinator per local API. Restoration requires explicit opt-in."""
     def __init__(self):
         self.lock = threading.RLock()
         self.cancel = threading.Event()
@@ -260,6 +300,7 @@ class Worker:
                 raise ValueError("A worker is already running.")
             validate_start(options)
             self.cancel.clear()
+            self.owner = _owner(load_profile()) if options.mode == "live" else None
             self.state = dict(mode=options.mode, stage="starting", options=options.model_dump(exclude={"confirm"}))
             self.thread = threading.Thread(target=self._loop, args=(options,), name="jobctl-worker", daemon=True)
             self.thread.start()
@@ -276,6 +317,8 @@ class Worker:
     def _loop(self, options):
         while not self.cancel.is_set():
             try:
+                if options.mode == "live" and self.owner != _owner(load_profile()):
+                    raise ValueError("Applicant identity changed. Start a new session.")
                 result = run_pipeline_cycle(options=options, stopped=self.cancel.is_set, progress=self._progress)
                 with self.lock:
                     self.state["last_cycle"] = result
@@ -285,9 +328,13 @@ class Worker:
                 with self.lock:
                     self.state.update(stage="waiting", next_run=(utcnow() + dt.timedelta(minutes=minutes)).isoformat())
                 self.cancel.wait(minutes * 60)
-            except Timeout:
-                self._progress("blocked", {"message": "Another process owns the pipeline. Stop it and restart."})
-                return
+            except (Timeout, OperationalError) as exc:
+                self._progress("blocked", {"message": "Database busy or unavailable.", "error": type(exc).__name__})
+                if not options.continuous:
+                    return
+                with self.lock:
+                    self.state.update(stage="retrying", next_run=(utcnow() + dt.timedelta(minutes=5)).isoformat())
+                self.cancel.wait(300)
             except Exception as exc:
                 logger.exception("Worker stopped after %s", type(exc).__name__)
                 self._progress("failed", {"error": type(exc).__name__, "message": "Check the server log and restart."})

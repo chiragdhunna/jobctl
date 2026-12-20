@@ -18,7 +18,7 @@ from backend.profile import load_profile
 from backend.routers.settings import effective_settings
 from backend.scoring.matching import rank_jobs
 from backend.scrapers.base import posting_time
-from scheduler.runner import Options, application_candidates, worker
+from scheduler.runner import Options, application_candidates, save_session, worker
 
 router = APIRouter(prefix="/worker", tags=["worker"])
 
@@ -57,7 +57,7 @@ def estimate(payload: Options, db: Session = Depends(get_db)):
 
 
 @router.post("/start")
-def start(payload: Options, request: Request):
+def start(payload: Options, request: Request, db: Session = Depends(get_db)):
     if payload.mode == "live":
         local = ("127.0.0.1", "localhost", "::1")
         if (not request.client or request.client.host not in local or
@@ -67,14 +67,24 @@ def start(payload: Options, request: Request):
         if not any(config.ats_companies().get(key) for key in payload.platforms):
             raise HTTPException(422, "No selected board has employer configuration.")
     try:
-        return worker.start(payload)
+        with worker.lock:
+            if worker.status()["running"]:
+                raise ValueError("A worker is already running.")
+            if payload.remember:
+                save_session(db, payload)
+            elif crud.get_setting(db, "continuous_session"):
+                save_session(db)
+            return worker.start(payload)
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
 
 
 @router.post("/stop")
-def stop():
-    return worker.stop()
+def stop(db: Session = Depends(get_db)):
+    with worker.lock:
+        result = worker.stop()
+        save_session(db)
+        return result
 
 
 class Posting(BaseModel):

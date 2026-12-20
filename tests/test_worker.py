@@ -114,6 +114,41 @@ def test_single_worker_stops_even_during_cycle(monkeypatch):
     assert not unit.status()["running"] and unit.status()["stage"] == "stopped"
 
 
+def test_opt_in_resumes_only_for_same_verified_applicant_and_stop_revokes(db, monkeypatch):
+    unit = Mock()
+    assert not runner.restore_session(db, unit)
+    monkeypatch.setattr(runner.config, "AUTOMATION_DRY_RUN", False)
+    options = runner.Options(mode="live", confirm=True, continuous=True, remember=True)
+    runner.save_session(db, options)
+    assert runner.restore_session(db, unit)
+    unit.start.assert_called_once_with(options)
+    runner.save_session(db)
+    assert not runner.restore_session(db, unit)
+    runner.save_session(db, options)
+    monkeypatch.setattr(runner, "load_profile", lambda: dict(PROFILE, email="someoneelse@example.org"))
+    assert not runner.restore_session(db, unit)
+    unit.start.assert_called_once()
+
+
+def test_cannot_remember_unapproved_or_one_off_runs(db, monkeypatch):
+    monkeypatch.setattr(runner.config, "AUTOMATION_DRY_RUN", False)
+    with pytest.raises(ValueError):
+        runner.save_session(db, runner.Options(mode="live", remember=True))
+    with pytest.raises(ValueError):
+        runner.save_session(db, runner.Options(mode="live", remember=True, confirm=True, continuous=False))
+    assert not runner.restore_session(db, Mock())
+
+
+def test_continuous_worker_recovers_from_lock_contention(monkeypatch):
+    unit = runner.Worker()
+    f = Mock(side_effect=[runner.Timeout("busy"), {}])
+    monkeypatch.setattr(runner, "run_pipeline_cycle", f)
+    monkeypatch.setattr(runner, "_interval", lambda: 60)
+    monkeypatch.setattr(unit.cancel, "wait", lambda seconds: unit.cancel.set() if seconds > 300 else None)
+    unit._loop(runner.Options())
+    assert f.call_count == 2 and unit.status()["stage"] == "stopped"
+
+
 def test_api_filter_and_import(db):
     app.dependency_overrides[get_db] = lambda: db
     try:

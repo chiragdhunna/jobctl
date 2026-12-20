@@ -29,7 +29,9 @@ def launch():
                 raise SystemExit(f"Could not start jobctl on port {port}: {exc}") from exc
             sockets.append(listener)
         print(f"Dashboard at http://127.0.0.1:{UI_PORT} - Ctrl+C to quit", flush=True)
-        config = uvicorn.Config("backend.main:app", proxy_headers=False, access_log=False)
+        from backend.main import app
+        app.state.restore_jobctl_session = True
+        config = uvicorn.Config(app, proxy_headers=False, access_log=False)
         try:
             uvicorn.Server(config).run(sockets=sockets)
         except KeyboardInterrupt:
@@ -55,4 +57,12 @@ if __name__ == "__main__":
             print(response.text)
             sys.exit(0 if response.ok else 1)
         except requests.RequestException:
+            if args.command == "stop":
+                os.chdir(ROOT)
+                from backend.db.session import SessionLocal, init_db
+                from scheduler.runner import save_session
+                init_db()
+                with SessionLocal() as db:
+                    save_session(db)
+                sys.exit("API unreachable. Cleared restart approval. Check any running worker directly.")
             sys.exit("Could not reach the local API. Start python jobctl.py first.")

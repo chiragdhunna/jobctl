@@ -34,6 +34,11 @@ async def lifespan(app: FastAPI):
     )
     # Ensure the schema exists before serving any request.
     init_db()
+    if getattr(app.state, "restore_jobctl_session", False):
+        from backend.db.session import SessionLocal
+        from scheduler.runner import restore_session
+        with SessionLocal() as db:
+            restore_session(db, worker_router.worker)
     try:
         yield
     finally:
