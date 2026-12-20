@@ -100,6 +100,17 @@ The score is a keyword-based ranking aid. It cannot verify work authorization, s
 
 **Needs review** means the system encountered an unsupported form, unknown required answer, sign-in, CAPTCHA, attestation, missing confirmation or other uncertainty. Stop the worker, check the employer site and email, then record the outcome under **Applications**. The previous record is retained. Only select retry after verifying that nothing was submitted. Duplicate checks operate on source IDs and URLs. Cross-postings under different IDs can still occur.
 
+<details>
+<summary><b>Prepare Greenhouse forms for manual completion</b></summary>
+
+For queued Greenhouse matches you want to finish yourself, use `python -m automation.review_forms JOB_ID [JOB_ID ...]`. Replace the arguments with local job IDs from `/jobs/recommended?scope=matches`. The command requires a confirmed profile, live mode enabled in `.env` and a local browser. Run it before starting auto-apply for those matches.
+
+This command opens real job applications. It rechecks the posting with Greenhouse, reserves each job under **Applications**, fills verified answers and attaches the CV and letter. This can share information with the employer before you click Submit. Jobctl leaves personal selections, agreements, verification and final submission to you. Keep the command running until you finish using the tabs.
+
+For a failed prefill only, check that nothing was submitted, close the partial session, then use `python -m automation.review_forms --resume-partial JOB_ID`. This reuses the pending record. The worker will skip it while it is under review.
+
+</details>
+
 ## Job sources
 
 | Source | Discovery | Application path |
@@ -252,6 +263,7 @@ The workflow uses small Python agents with explicit inputs and persisted results
 | --- | --- |
 | `data/jobs.db` | Jobs, matches, attempts, settings, drafts, agent activity and review history |
 | `data/profile.json` | Your private edited profile and exact screening answers |
+| `data/form_answers/` | Optional answers for individual manual forms, matched to the owner email, job ID, employer, posting URL, title and location |
 | `data/resumes/` | Generated CVs and letters |
 | `browser_profiles/` | Dedicated browser session cookies |
 | `.env` | Provider credentials and local controls |

@@ -23,7 +23,11 @@ RECEIPT = re.compile(
     r"|we(?:'ve| have)? received your application", re.I,
 )
 SUBMIT = re.compile(r"^(?:submit(?: my| your)? application|submit)$", re.I)
-CHALLENGE = 'input[type=password]:visible, input[autocomplete=one-time-code]:visible, iframe[title*="captcha" i]:visible'
+CHALLENGE = (
+    'input[type=password]:visible, input[autocomplete=one-time-code]:visible, '
+    'iframe[title*="captcha" i]:visible:not(.grecaptcha-badge iframe[src*="/anchor?"][src*="size=invisible"]), '
+    'iframe[src*="/bframe?"]:visible'
+)
 
 
 class Review(Exception):
@@ -48,16 +52,16 @@ def portal_url(job):
             return None
         for slug in config.ats_companies().get("greenhouse", []):
             if re.fullmatch(r"[\w-]+", slug) and slug.casefold() == job.company.casefold().removesuffix(" job board"):
-                return f"https://job-boards.greenhouse.io/{slug}/jobs/{job.external_id}"
+                return f"https://job-boards.greenhouse.io/embed/job_app?for={slug}&token={job.external_id}"
         return None
     if job.source == "lever" and not parts.path.rstrip("/").endswith("/apply"):
         parts = parts._replace(path=parts.path.rstrip("/") + "/apply")
     return urlunsplit(parts._replace(fragment=""))
 
 
-def open_context(pw):
+def open_context(pw, *, directory=None):
     """Use a dedicated, visible profile. Reuse sessions without storing passwords in jobctl."""
-    path = Path(config.BROWSER_PROFILE_DIR).resolve()
+    path = Path(directory or config.BROWSER_PROFILE_DIR).resolve()
     path.mkdir(parents=True, exist_ok=True)
     channel = None
     if not Path(pw.chromium.executable_path).is_file():
@@ -78,18 +82,59 @@ def _guard(page, origin, stopped):
 
 def _field_info(element):
     return element.evaluate("""el => {
-        const label = el.labels?.[0]?.innerText || el.getAttribute('aria-label')
+        const label = el.getAttribute('aria-label') || el.labels?.[0]?.innerText
             || el.placeholder || el.name || el.id || '';
-        return {label: label.trim().slice(0,200), type: el.type, id: el.id || el.name || '',
+        return {label: label.trim().slice(0,500), type: el.type, id: el.id || el.name || '',
+            combo: el.getAttribute('role') === 'combobox',
             required: el.required || el.getAttribute('aria-required') === 'true' || label.includes('*'),
             disabled: el.disabled || el.readOnly, value: el.value, checked: el.checked};
     }""")
 
 
-def _fill(root, packet, profile, check, state):
+def _choose(field, label, answer, profile, page):
+    """Select only a unique visible choice. Never press Enter in an application form."""
+    field.click()
+    if field.is_editable():
+        field.fill(answer)
+    options = page.get_by_role("option")
+    try:
+        if label == "Country":
+            pattern = re.compile(r"^\s*" + re.escape(answer) + r"(?:\s*\(?\+\d+\)?)?\s*$", re.I)
+        elif label == "Location (City)":
+            parts = [p.strip() for p in profile["location"].split(",")]
+            if not parts or parts[0].casefold() != answer.casefold():
+                raise Review("Check the saved city and location")
+            pattern = re.compile(r"^\s*" + r",\s*".join(map(re.escape, parts)) + r"\s*$", re.I)
+        else:
+            pattern = re.compile(r"^\s*" + re.escape(answer) + r"\s*$", re.I)
+        match = options.filter(has_text=pattern)
+        match.first.wait_for(state="visible", timeout=4500)
+        if match.count() != 1:
+            raise Review("Ambiguous option for " + label)
+        match.click()
+    except Exception as exc:
+        field.press("Escape")
+        raise Review("Choose an option for " + label) from exc
+
+
+PERSONAL = re.compile(
+    r"\b(?:password|verification code|one.time|captcha|signature|certify|consent|acknowledge"
+    r"|agreement|nda|gender|sex|ethnicity|race|veteran|disability|identify as)\b", re.I
+)
+
+
+def _fill(root, packet, profile, check, state, *, review=None):
+    def missing(label):
+        if review is None:
+            raise Review(label)
+        review.append(label)
+
     fields = root.locator("input, textarea, select")
-    for field in fields.all():
-        if field.get_attribute("type") == "hidden":
+    # React Select inserts/removes hidden inputs after each selection. Stable
+    # element handles prevent the following field from receiving a stale value.
+    for field in fields.element_handles():
+        if (field.get_attribute("type") == "hidden" or
+                field.get_attribute("aria-hidden") == "true"):
             continue
         info = _field_info(field)
         kind, label = info["type"], info["label"].strip(" *✱✳")
@@ -111,21 +156,30 @@ def _fill(root, packet, profile, check, state):
             continue
         if kind in ("checkbox", "radio"):
             if info["required"] and not info["checked"]:
-                raise Review(f"Confirm the choice for {label}")
+                missing(f"Confirm the choice for {label}")
             continue
-        if kind == "password" or re.search(r"password|verification code|one.time|captcha|signature|certify|consent", label, re.I):
-            raise Review("Verification or attestation required")
+        if kind == "password" or PERSONAL.search(label):
+            if info["required"] or kind == "password":
+                missing("Personal selection or acknowledgment required for " + label)
+            continue
         if kind == "email" and not label:
             label = "Email"
         answer = known_answer(label, profile)
+        if label == "Location (City)" and info["id"] == "candidate-location":
+            answer = profile.get("city")
         if label.lower().strip(" *:") in ("cover letter", "additional information"):
             answer = packet["cover_letter"]
         if not answer:
             if info["required"]:
-                raise Review(f"Add a verified answer for {label or 'an unlabeled field'}")
+                missing(f"Add a verified answer for {label or 'an unlabeled field'}")
             continue
         check()
-        if kind == "select-one":
+        if info["combo"]:
+            try:
+                _choose(field, label, answer, profile, root.page)
+            except Review as exc:
+                missing(str(exc))
+        elif kind == "select-one":
             field.select_option(label=answer)
         elif kind in ("email", "tel", "text", "number", "url", "textarea"):
             field.fill(answer)
@@ -147,7 +201,8 @@ def submit(page, job, packet, profile, stopped):
 
     page.goto(target, wait_until="domcontentloaded", timeout=25000)
     check()
-    if urlsplit(page.url).path.rstrip("/") != urlsplit(target).path.rstrip("/"):
+    if (urlsplit(page.url).path.rstrip("/") != urlsplit(target).path.rstrip("/") or
+            ("/embed/job_app?" in target and urlsplit(page.url).query != urlsplit(target).query)):
         raise Review("The posting URL changed. Check for a closed or replaced role")
     if job.source == "workday":
         identity = page.get_by_text(profile["email"], exact=True).first
