@@ -381,3 +381,19 @@ def test_optional_skills_and_cloud_provider_alternatives_are_not_mandatory(facts
     assert not review["missing"]
     assert set(review["preferred"]) == {"Kubernetes", "Grafana"}
     assert set(review["other"]) == {"Linux", "AWS", "Azure", "GCP"}
+
+
+def test_letter_uses_verified_results_and_complete_sentences(facts):
+    facts["experience"] = [
+        {"company":"Current", "title":"Engineer", "start":"2022-01", "end":"2023-12",
+         "highlights":["Developed Java services. Reduced API latency."]},
+        {"company":"Past", "title":"Developer", "start":"2020-01", "end":"2021-12",
+         "highlights":["Delivered a live streaming feature for 80 users."]},
+    ]
+    facts["projects"] = [{"name":"Pilot", "description":"Built an API in Java.", "tech":["Java"]}]
+    packet = studio.create_packet("Minimum qualifications: Java. Real-time streaming.", "Java developer", profile=facts)
+    letter = packet["cover_letter"]
+    assert "At Current, I developed Java services. I reduced API latency." in letter
+    assert "At Past, I delivered a live streaming feature for 80 users." in letter
+    assert "For my project Pilot, I built an API in Java." in letter
+    assert len(PdfReader(io.BytesIO(packet["cover_letter_pdf"])).pages) == 1

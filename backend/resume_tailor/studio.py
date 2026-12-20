@@ -23,7 +23,7 @@ from backend import config
 from backend.db import crud
 from backend.profile import load_profile, resume_facts
 from backend.resume_tailor.cv_layout import render_cv
-from backend.resume_tailor.evidence import audit, posting_parts
+from backend.resume_tailor.evidence import IMPACT, audit, posting_parts
 from backend.resume_tailor.selection import select
 
 RESUME_DIR = config.BASE_DIR / "data" / "resumes"
@@ -100,6 +100,18 @@ def _render(lines: list[Line], title="Curriculum Vitae") -> bytes:
     return buf.getvalue()
 
 
+_ACTION = re.compile(
+    r"(^|(?<=[.!?]) )(Added|Automated|Built|Combined|Created|Cut|Delivered|Deployed|Designed|"
+    r"Developed|Implemented|Improved|Integrated|Led|Maintained|Managed|Migrated|Reduced|Replaced|"
+    r"Scaled|Shipped|Streamlined|Strengthened|Wrote)(?= )"
+)
+
+
+def _first_person(text):
+    """Convert action bullets to sentences while leaving names, numbers and clauses alone."""
+    return _ACTION.sub(lambda m: m[1] + "I " + m[2].lower(), text)
+
+
 def _letter(facts, title, company, matched, score):
     role = f"the {title} position" if title else "the advertised position"
     opening = f"I'm applying for {role}" + (f" at {company}." if company else ".")
@@ -107,21 +119,25 @@ def _letter(facts, title, company, matched, score):
         skills = matched[:4]
         stack = skills[0] if len(skills) == 1 else ", ".join(skills[:-1]) + " and " + skills[-1]
         opening += f" My experience with {stack} aligns with the role."
-    evidence = [(score(h), e["company"], h) for e in facts["experience"] for h in e["highlights"]]
+    evidence = [(score(h), e["company"], h) for e in facts["experience"] for h in e["highlights"][:3]]
     paragraphs = ["Dear Hiring Team,", opening]
     if evidence:
-        _, employer, highlight = max(evidence, key=lambda x: x[0])
-        # Only change the grammatical subject of obvious action-verb bullets.
-        if re.match(r"^(Built|Led|Wrote|[A-Z][a-z]+ed)\s", highlight):
-            highlight = "I " + highlight[0].lower() + highlight[1:]
-            paragraphs.append(f"At {employer}, {highlight}")
-        else:
-            paragraphs.append(f"One example of my work at {employer}\n{highlight}")
+        evidence.sort(key=lambda x: -x[0])
+        first = evidence[0]
+        measured = next((entry for entry in evidence if entry[0] and entry[1] != first[1]
+                         and IMPACT.search(entry[2]) and _ACTION.match(entry[2])), None)
+        for _, employer, highlight in [first] + ([measured] if measured else []):
+            if _ACTION.match(highlight):
+                paragraphs.append(f"At {employer}, {_first_person(highlight)}")
+            else:
+                paragraphs.append(f"One example of my work at {employer}\n{highlight}")
     projects = [p for p in facts["projects"] if p["description"]]
     if projects:
         project = projects[0]
         description = project["description"]
-        if re.match(r"^(?:A |An |The )", description):
+        if _ACTION.match(description):
+            paragraphs.append(f"For my project {project['name']}, {_first_person(description)}")
+        elif re.match(r"^(?:A |An |The )", description):
             paragraphs.append(f"My project {project['name']} is {description[0].lower()}{description[1:]}")
         elif re.match(r"^(?:Real-time|Smart|Automated)\s", description):
             article = "an" if description[0] in "AEIOU" else "a"
@@ -131,7 +147,7 @@ def _letter(facts, title, company, matched, score):
     if not projects and not evidence and facts["summary"]:
         paragraphs.append(facts["summary"])
     paragraphs += [
-        "I'd welcome a conversation about the problems your team is working on and how I could contribute. Thank you for considering my application.",
+        "I'd welcome the opportunity to discuss how I could contribute to your team. Thank you for considering my application.",
         f"Best regards,\n{facts['name']}\n{facts['email']}",
     ]
     return "\n\n".join(paragraphs)
