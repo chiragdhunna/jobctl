@@ -192,14 +192,14 @@ A job description supplies relevance signals. The saved profile supplies the fac
 | `LLM_PROVIDER` | Behavior |
 | --- | --- |
 | `ollama` | Use local Ollama for model requests. No hosted LLM key required. |
-| `auto` | Use Gemini when its key is configured. Otherwise use Ollama. |
+| `auto` | Local Ollama only, even if hosted keys are present. Set a hosted provider explicitly to enable it. |
 | `gemini` | Use `GEMINI_API_KEY` and `GEMINI_MODEL`. Check [free-tier availability and data use](https://ai.google.dev/gemini-api/docs/pricing). |
 | `openai` | Explicit opt-in with `OPENAI_API_KEY` and `OPENAI_MODEL`. API charges may apply. |
 | `anthropic` | Explicit opt-in with `ANTHROPIC_API_KEY` and `ANTHROPIC_MODEL`. API charges may apply. |
 
 Every hosted provider falls back to local Ollama after a request failure, quota error or unusable JSON response. The API waits at least `LLM_COOLDOWN_SECONDS` before trying that provider again. The default is 300 seconds. **Settings** shows the next provider, last successful provider, cooldown and Ollama connection. Keep secrets in [your local environment](.env.example). Restart the API after changes.
 
-**For no hosted inference charges**, use `LLM_PROVIDER=ollama` or leave the hosted keys empty. The app does not inspect cloud billing plans. A configured key can bill its project. Hosted requests can contain job descriptions and selected résumé information. Review that tradeoff before enabling them.
+**For local-only inference**, use `LLM_PROVIDER=ollama` or `auto`. Both ignore saved hosted keys. An explicit hosted provider can bill its project and receive job descriptions and selected résumé information. The app cannot see your provider’s billing plan.
 
 ### Choose a local model
 

@@ -204,13 +204,13 @@ export async function settings(refresh) {
     <button class="primary">Save settings</button>
     </form>
     <details><summary>AI provider · ${esc(s.llm_provider_configured)}</summary>
-      <p>Optional AI runs only when requested. Select providers and keys in .env, then restart.</p>
+      <p>${s.llm_provider_configured==="ollama"?"Local inference only. Hosted API keys are inactive.":"Hosted inference enabled. AI requests can send data to this provider."} Search and job scoring run locally.</p>
       <button id="models">Check provider status</button><p id="model-info"></p>
     </details>${cycleDetails(state.last_cycle)}`);
   bind("#models",async()=>{
     const d = await api("/settings/llm-status");
     const local = d.ollama.reachable ? d.ollama.selected || d.ollama.installed.join(", ") || "No models installed" : "Unavailable";
-    $("#model-info").textContent = `Active provider · ${d.active_provider}. Last used · ${d.last_used || "None"}. Ollama · ${local}. Cooldown · ${d.cooldown_seconds}s.`;
+    $("#model-info").textContent = `Active provider · ${d.active_provider}. Last used · ${d.last_used || "None"}. Ollama · ${local}. ${d.local_only?"Hosted fallback disabled.":`Cooldown · ${d.cooldown_seconds}s.`}`;
   });
   bind("#preferences",async()=>{
     if (state.running && state.mode==="live") throw Error("Stop auto-apply before changing settings.");

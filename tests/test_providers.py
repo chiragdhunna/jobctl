@@ -35,7 +35,7 @@ def response(body, code=200, headers=None):
 
 
 @pytest.mark.parametrize("provider,url,key,body", [
-    ("auto", "generativelanguage.googleapis.com", "x-goog-api-key", {
+    ("gemini", "generativelanguage.googleapis.com", "x-goog-api-key", {
         "candidates": [{"content": {"parts": [{"text": "skipped", "thought": True}, {"text": "[]"}]},
                         "finishReason": "STOP"}],
     }),
@@ -57,7 +57,7 @@ def test_hosted_adapters(monkeypatch, provider, url, key, body):
     assert url in args[0] and "dummy" not in args[0]
     assert kwargs["headers"][key].endswith("dummy")
     assert kwargs["allow_redirects"] is False and kwargs["timeout"]
-    assert engine.last_used == ("gemini" if provider == "auto" else provider)
+    assert engine.last_used == provider
 
 
 def test_cooldown_and_recovery(monkeypatch, caplog):
@@ -86,7 +86,7 @@ def test_cooldown_and_recovery(monkeypatch, caplog):
     assert engine.status()["fallback_reason"] is None
 
 
-@pytest.mark.parametrize("provider", ["auto", "gemini", "anthropic", "openai"])
+@pytest.mark.parametrize("provider", ["gemini", "anthropic", "openai"])
 def test_failure_is_sanitized_and_uses_only_local_fallback(monkeypatch, provider, caplog):
     post = Mock(side_effect=requests.Timeout("secret"))
     monkeypatch.setattr(requests, "post", post)
@@ -120,6 +120,19 @@ def test_local_only_and_bad_configuration_fail_closed(monkeypatch):
         OllamaProvider(host="https://ollama.com").generate("private")
     with pytest.raises(OllamaError, match="local"):
         OllamaProvider(model="qwen:cloud").generate("private")
+
+
+@pytest.mark.parametrize("provider", ["auto", "ollama"])
+def test_saved_hosted_keys_never_enable_cloud_in_local_modes(monkeypatch, provider):
+    monkeypatch.setattr(config, "LLM_PROVIDER", provider)
+    post = Mock(side_effect=AssertionError("Unexpected hosted request"))
+    monkeypatch.setattr(requests, "post", post)
+    engine = LLMClient()
+    assert config.active_provider_name() == engine.active_provider_name() == "ollama"
+    monkeypatch.setattr(engine.ollama, "generate", Mock(side_effect=OllamaError("offline")))
+    with pytest.raises(LLMError, match="offline"):
+        engine.generate("private")
+    post.assert_not_called()
 
 
 def test_local_alias_checked_before_prompt(monkeypatch):
@@ -173,6 +186,16 @@ def test_catalog_parsing_and_offline_fallback(monkeypatch):
     assert parser.sizes == {"qwen3:4b": 2.8, "qwen3:1.7b": 0.999}
     monkeypatch.setattr(advisor, "hardware", lambda: Hardware(16, 10, 4, 4, 8))
     monkeypatch.setattr(OllamaProvider, "installed", lambda self: {"qwen3:4b": 2.6})
+    monkeypatch.setattr(OllamaProvider, "running_model", lambda self, installed: None)
     assert advisor.advise(offline=True)["installed_fit_now"] == "qwen3:4b"
     monkeypatch.setattr(requests, "get", Mock(side_effect=requests.Timeout))
     assert advisor.advise()["catalog"].startswith("refreshed 0/")
+
+
+def test_advisor_reuses_a_loaded_model_under_memory_pressure(monkeypatch):
+    tag = "qwen3:4b-instruct-2507-q4_K_M"
+    monkeypatch.setattr(advisor, "hardware", lambda: Hardware(16, 1, 4, 1, 8))
+    monkeypatch.setattr(OllamaProvider, "installed", lambda self: {tag: 2.5})
+    monkeypatch.setattr(OllamaProvider, "_request", lambda self, endpoint: {"models": [{"name": tag}]})
+    result = advisor.advise(offline=True)
+    assert result["loaded"] == result["recommended"] == result["installed_fit_now"] == tag

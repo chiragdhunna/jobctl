@@ -50,7 +50,8 @@ class OllamaProvider:
         self, host: Optional[str] = None, model: Optional[str] = None, timeout: Optional[int] = None,
     ) -> None:
         host = (host or config.OLLAMA_HOST).rstrip("/")
-        if host == "auto":
+        self._discover = host == "auto"
+        if self._discover:
             host = local_host()
         if "://" not in host:
             host = "http://" + host
@@ -91,6 +92,9 @@ class OllamaProvider:
 
     def installed(self) -> dict[str, float]:
         """Installed local model names mapped to actual decimal GB on disk."""
+        if self._discover:
+            # A separately managed Windows daemon may change ports after restart.
+            self.host = local_host()
         models = self._request("tags", timeout=1).get("models")
         if not isinstance(models, list):
             raise OllamaError("Invalid Ollama model list")
@@ -113,8 +117,18 @@ class OllamaProvider:
     def available(self) -> bool:
         return self.is_reachable()
 
+    def running_model(self, installed: dict[str, float]) -> Optional[str]:
+        """Reuse the model already in memory instead of budgeting for a second copy."""
+        rows = self._request("ps").get("models") or []
+        if isinstance(rows, list):
+            loaded = [row.get("name") for row in rows if isinstance(row, dict)]
+            return next((tag for tag in SHORTLIST if tag in installed and tag in loaded), None)
+        return None
+
     def _select(self) -> str:
         if self.model != "auto":
+            if self._discover:
+                self.host = local_host()
             if "cloud" in self.model.lower():
                 raise OllamaError("Choose a local OLLAMA_MODEL tag.")
             return self.model
@@ -123,14 +137,7 @@ class OllamaProvider:
             raise OllamaError(
                 "No supported model installed. Run 'python -m backend.llm.advisor' or pin OLLAMA_MODEL."
             )
-        # A running model already occupies RAM. Reuse it without double counting.
-        running = self._request("ps").get("models") or []
-        if isinstance(running, list):
-            loaded = [row.get("name") for row in running if isinstance(row, dict)]
-            for tag in SHORTLIST:
-                if tag in installed and tag in loaded:
-                    return tag
-        selected = choose_model(installed, hardware())
+        selected = self.running_model(installed) or choose_model(installed, hardware())
         if not selected:
             raise OllamaError(
                 "Insufficient free memory for automatic selection. Close heavy apps and run "
@@ -152,10 +159,10 @@ class OllamaProvider:
             self.selected = tag
             payload = {
                 "model": tag, "prompt": prompt, "stream": False, "think": False,
-                "keep_alive": "2m",
                 "options": {
                     "num_ctx": config.OLLAMA_NUM_CTX, "num_thread": config.OLLAMA_NUM_THREAD,
-                    "num_predict": 1536 if expect_json else 4096,
+                    "num_predict": min(1536 if expect_json else 4096, config.OLLAMA_NUM_CTX // 2),
+                    "temperature": 0 if expect_json else 0.35,
                 },
             }
             if expect_json:

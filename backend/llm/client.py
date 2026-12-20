@@ -44,9 +44,7 @@ class LLMClient:
             "openai": OpenAIProvider(config.OPENAI_API_KEY, config.OPENAI_MODEL),
             "anthropic": AnthropicProvider(config.ANTHROPIC_API_KEY, config.ANTHROPIC_MODEL),
         }
-        self._primary = self.provider_setting
-        if self._primary == "auto":
-            self._primary = "gemini" if self.gemini.available() else "ollama"
+        self._primary = "ollama" if self.provider_setting == "auto" else self.provider_setting
         self._cloud_lock = threading.Lock()
         self._retry_at = 0.0
         self._reason: Optional[str] = None
@@ -96,6 +94,7 @@ class LLMClient:
         return {
             "provider_setting": self.provider_setting,
             "active_provider": self.active_provider_name(),
+            "local_only": self._primary == "ollama",
             "last_used": self.last_used,
             "fallback_provider": "ollama" if self._primary in self.hosted else None,
             "cooldown_seconds": max(0, math.ceil(self._retry_at - time.monotonic())),

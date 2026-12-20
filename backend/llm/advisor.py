@@ -64,13 +64,20 @@ def advise(offline: bool = False) -> dict:
         with ThreadPoolExecutor(max_workers=3) as pool:
             for result in pool.map(_refresh, families):
                 live.update(result)
+    local = OllamaProvider()
+    loaded = None
     try:
-        installed = OllamaProvider().installed()
+        installed = local.installed()
         error = None
     except OllamaError as exc:
         installed, error = {}, str(exc)
+    if installed:
+        try:
+            loaded = local.running_model(installed)
+        except OllamaError:
+            pass  # Older local daemons may lack /api/ps.
     sizes = {**SHORTLIST, **live, **{k: v for k, v in installed.items() if k in SHORTLIST}}
-    now = choose_model(sizes, hw)
+    now = loaded or choose_model(sizes, hw)
     target = choose_model(sizes, hw, now=False)
     # Prefer an installed quantization of the suggested family/size.
     for tag in installed:
@@ -86,7 +93,8 @@ def advise(offline: bool = False) -> dict:
         "catalog": "offline" if offline else f"refreshed {len(live)}/{len(SHORTLIST)}",
         "ollama_error": error,
         "installed": sorted(installed),
-        "installed_fit_now": choose_model(installed, hw),
+        "loaded": loaded,
+        "installed_fit_now": loaded or choose_model(installed, hw),
         "fit_now": now,
         "target": target,
         "recommended": now or target,
@@ -115,6 +123,8 @@ def main() -> None:
     print(f"Ollama library: {result['catalog']}. Context: {result['context_tokens']} tokens.")
     print("Local daemon:", result["ollama_error"] or f"{len(result['installed'])} local models installed.")
     print("Installed fit at current load:", result["installed_fit_now"] or "none")
+    if result["loaded"]:
+        print("Already loaded and reusable:", result["loaded"])
     tag = result["recommended"]
     if not tag:
         print("No suitable model in the shortlist. Try a smaller context or use non-LLM matching.")

@@ -249,11 +249,11 @@ def outreach_settings() -> Dict[str, Any]:
 def active_provider_name() -> str:
     """Which provider will be used *by configuration* (static, not a live check).
 
-    For ``auto``: Gemini if a key is present, else Ollama.
+    Hosted inference always requires an explicit provider, even with saved keys.
     """
     if LLM_PROVIDER != "auto":
         return LLM_PROVIDER if provider_setting_is_valid() else "invalid"
-    return "gemini" if GEMINI_API_KEY else "ollama"
+    return "ollama"
 
 
 def provider_setting_is_valid() -> bool:
