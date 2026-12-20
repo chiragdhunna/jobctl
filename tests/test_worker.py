@@ -69,6 +69,20 @@ def test_preview_does_not_upload_or_consume_queue(db, monkeypatch):
     assert db.query(AgentRun).filter_by(status="success").count() == 2
 
 
+@pytest.mark.parametrize("provider,expected", [("ollama", [True, False]), ("gemini", [False, False])])
+def test_local_letter_ranking_cannot_call_cloud_or_stall_a_whole_batch(db, monkeypatch, provider, expected):
+    db.add_all([posting(), posting(url="https://jobs.lever.co/team/id-2")])
+    db.commit()
+    monkeypatch.setattr(runner, "load_profile", lambda: {**PROFILE, "master_cv": "a"*64})
+    monkeypatch.setattr(runner.config, "LOCAL_LETTER_RANKING", True)
+    monkeypatch.setattr(runner.config, "LLM_PROVIDER", provider)
+    build = Mock(return_value={"ranked_by_model": False, "method": "local", "resume_version_id": 42})
+    monkeypatch.setattr(runner, "packet_for_job", build)
+    result = runner.run_pipeline_cycle(db, options=runner.Options(mode="preview"))
+    assert result["applications"]["prepared"] == 2
+    assert [call.kwargs["use_ai"] for call in build.call_args_list] == expected
+
+
 @pytest.mark.parametrize("uncertain", [False, True])
 def test_ambiguous_result_never_replayed(db, monkeypatch, uncertain):
     db.add(posting())

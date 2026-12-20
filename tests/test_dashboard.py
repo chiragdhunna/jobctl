@@ -258,3 +258,21 @@ def test_reading_settings_reuses_yaml_without_stale_values(tmp_path, monkeypatch
     assert config.load_keywords()["target_roles"] == ["Engineer"]
     path.write_text("target_roles: [Designer]")
     assert config.load_keywords()["target_roles"] == ["Designer"]
+
+
+def test_master_upload_and_unchanged_cv_download(page):
+    from tests.test_master import document
+    pdf = document(name="Alex Example")
+    page.click('nav a[href="#cv"]')
+    page.get_by_text("Choose master PDF", exact=True).click()
+    page.set_input_files("#master-file", {"name": "source.pdf", "mimeType": "application/pdf", "buffer": pdf})
+    page.click("#save-master")
+    expect(page.locator("#cv")).to_contain_text("Master PDF · Skills only")
+    page.fill("#jd", "Python and COBOL")
+    page.click("#custom button")
+    expect(page.locator("#output")).to_contain_text("Original PDF unchanged")
+    expect(page.locator("#output")).to_contain_text("Kept all 13 links")
+    expect(page.locator("#output")).not_to_contain_text("Fewer than two")
+    with page.expect_download() as download:
+        page.locator("#output a").first.click()
+    assert download.value.path().read_bytes() == pdf

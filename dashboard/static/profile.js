@@ -194,9 +194,20 @@ export async function showProfile(refresh) {
         ${roles.length?`<div class="actions"><strong>Top roles</strong>${chips(roles.slice(0,3).map(r=>r.role))}</div>
         ${section("Why these roles?",roles.map(r=>`<div><h3>${esc(r.role)}</h3><p>${esc(r.evidence.join(", "))}</p></div>`).join(""))}`:""}
       </div>
+      <div class="panel stack">
+        <div class="row">
+          <h2>${p.master_cv?"Master PDF · Skills only":"Keep your original résumé"}</h2>
+          ${p.master_cv?'<a class="btn" href="/studio/master" download="Master-CV.pdf">Download original</a>':""}
+        </div>
+        <p>${p.master_cv?"Every application starts from this original. Only confirmed missing skills can be appended. All existing skills, links and other sections stay in place.":"Choose a master PDF to keep your exact layout, text and certificate links. Without a master, jobctl builds a new CV from profile entries."}</p>
+        ${section(p.master_cv?"Replace master PDF":"Choose master PDF",`
+          <label>Verified one-page PDF, up to 3 MB<input id="master-file" type="file" accept="application/pdf"></label>
+          <small>Use a text PDF with your name and email on the first two lines. Skills rows need a category, two spaces and a comma-separated list. This PDF will be used for future applications.</small>
+          <button id="save-master" ${p.verified?"":"disabled"}>Use as master PDF</button>`)}
+      </div>
       <div class="panel row">
         <div><h2>Projects and certifications</h2>
-        <p>${p.projects.length} projects · ${p.certifications.length} credentials · Up to two of each per CV</p></div>
+        <p>${p.projects.length} projects · ${p.certifications.length} credentials · ${p.master_cv?"For matching and letters. The master PDF keeps its own entries.":"Up to two of each per CV"}</p></div>
         <div class="actions"><button id="library">Manage entries</button>
         ${suggestions?'<button class="primary" id="review-import">Review résumé additions</button>':""}</div>
       </div>
@@ -207,7 +218,7 @@ export async function showProfile(refresh) {
         <form id="custom">
           <div class="pair">${field("role","Job title (optional)")}${field("employer","Company (optional)")}</div>
           ${area("jd","Job description","",6,"required maxlength=100000")}
-          ${section("Optional AI ranking",aiOption)}
+          ${section(p.master_cv?"Optional AI ranking for the letter":"Optional AI ranking",aiOption)}
           <button class="primary" ${p.verified?"":"disabled"}>Build CV and letter</button>
           ${p.verified?"":"<p>Review and confirm your profile to build documents.</p>"}
         </form>
@@ -216,6 +227,16 @@ export async function showProfile(refresh) {
       <div class="actions"><button id="profiles">Draft job board profiles</button></div>
     </div>`;
   bind("#edit",()=>edit(p,refresh));
+  bind("#save-master",async()=>{
+    if (state.running && state.mode==="live" && state.stage!=="waiting") throw Error("Wait for this search to finish before replacing the master PDF.");
+    const file = $("#master-file").files[0];
+    if (!file) throw Error("Choose a PDF first.");
+    const data = new FormData();
+    data.append("file",file);
+    const saved = await api("/studio/master",data);
+    await showProfile(refresh);
+    notify(`Master PDF saved · ${saved.rows} skill groups · ${saved.links} links`);
+  });
   bind("#library",()=>edit(p,refresh,true));
   if (suggestions) bind("#review-import",()=>edit(p,refresh,true,suggestions));
   bind("#profiles",boards);

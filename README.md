@@ -172,20 +172,35 @@ Use **login** for an existing account. Use **create** only when you want a new a
 
 ## My CV
 
-A job description supplies relevance signals. The saved profile supplies the facts.
+### Keep your original PDF and add missing skills
+
+Open **My CV → Choose master PDF → Use as master PDF**. Choose your approved one-page résumé. The original is stored locally. Download it or replace it in **My CV**. Once selected, this master applies to pasted JDs, saved jobs, form preparation and the live worker.
+
+| Locked | Permitted edit |
+| --- | --- |
+| All existing skills, categories and their order | Append a confirmed skill explicitly mentioned in the job description or title |
+| Summary, contacts, experience, dates, bullets, projects and education | None |
+| Every certification, link target and clickable area | None |
+| Page size, section positions and number of pages | None |
+
+Each job starts with the original. There is no carryover from earlier jobs. A JD or model cannot supply applicant facts. With no additions, the downloaded file is identical to the master. When adding a skill, jobctl reopens the result and checks the text and links. Missing or changed master files block generation. See the [complete CV rules](docs/CV_RULES.md).
+
+Use a one-page, text-based PDF up to 3 MB with your verified name and email on the first two lines. For editable rows, use a **SKILLS** heading and a category followed by two spaces and comma-separated skills in a separate text run. Complex layouts may only support returning the original. The build result lists any additions and skills that could not be placed safely. **Applications** keeps the original attempt separate from later drafts.
+
+### Profile and review
 
 - Open **My CV → Projects and certifications → Manage entries**. Keep all your verified projects and credentials here. Add one credential per entry with its issuing organization and optional keywords. Keywords help with ranking only. They never become new skills or text on the CV.
-- For each project, add its name, optional short subtitle, technologies, a description, a link and separate bullets about your own contribution and results. The renderer can choose different bullets for different jobs. Without bullets it uses the saved description.
-- The one-page template uses a centered name, linked contact row, serif text, section rules and right-aligned dates. It keeps the current or latest position and can include up to two earlier dated roles to document experience or show distinct relevant work. It prioritizes minimum qualifications and measured results, with up to two relevant projects, supported skills, up to two relevant credentials and the latest education.
+- For each project, add its name, optional short subtitle, technologies, a description, a link and separate bullets about your own contribution and results. These facts help job matching and cover letters. To change the master’s projects, dates or credentials, upload the approved replacement.
+- **Without a master PDF** the template generator selects experience and up to two projects and credentials from the profile. Those limits apply only to generated templates.
 - **CV evidence check** compares the final page with the posting. It separates examples from listed skills, flags omitted evidence and identifies possible gaps in required and preferred technologies. A related tool can make a skill relevant without proving a different technology. For example, Docker can support container knowledge while Kubernetes remains a gap.
-- Experience totals count each calendar month once across dated professional roles and exclude internships and apprenticeships. The renderer drops an unsupported duration claim from the summary without editing your saved profile. Confirm the dates and check alternative education requirements yourself.
+- Experience totals count each calendar month once across dated professional roles and exclude internships and apprenticeships. With a master PDF these totals come from your profile, which may group roles differently from the PDF. Check both records before applying.
 - The local check uses keyword patterns and can miss context. The optional review prompt includes the rendered CV body and saved public facts for a second opinion. Inspect it before sharing. The 8/10 target is a review goal. Employer screening decisions and scores are unknown.
 - Review the selected entries before downloading. The same rules apply to pasted descriptions, saved jobs and future automated applications. A previously submitted PDF remains attached to its original application.
 - Import a selectable-text PDF up to 10 pages or UTF-8 text up to 3 MB. Review extracted contact details and recognized skills, then complete any missing history, qualifications or projects.
 - Add experience bullets, employment dates, education, technologies, links and certifications. Record exact screening questions and approved answers separately. Leave unknown values blank.
-- Paste a JD or choose a saved job. The renderer measures the selected material and verifies the output is a single US Letter page. It asks you to shorten overlong content if it cannot fit. No TeX installation is required.
+- Paste a JD or choose a saved job. The output is verified as one page. No TeX installation is required.
 - The cover letter uses selected evidence. Review its text or download the PDF when it fits. Open a saved job for the latest files and earlier versions. Standalone documents from a pasted description are available to download during that session.
-- Optionally enable AI selection. Only valid IDs of your supplied achievements can influence the order. Invalid model responses fall back to local ranking. Private screening answers stay outside this prompt.
+- Optional AI ranking accepts only valid IDs of your supplied achievements. With a master PDF, this affects the separate letter only. Invalid model responses fall back to local ranking. Private screening answers stay outside this prompt.
 
 ## AI providers
 
@@ -217,12 +232,15 @@ After installing [Ollama](https://ollama.com/download), run `ollama pull <sugges
 LLM_PROVIDER=ollama
 OLLAMA_HOST=http://127.0.0.1:11434
 OLLAMA_MODEL=auto
-OLLAMA_NUM_CTX=8192
+OLLAMA_NUM_CTX=3072
 OLLAMA_NUM_THREAD=2
-OLLAMA_TIMEOUT=180
+OLLAMA_TIMEOUT=90
+LOCAL_LETTER_RANKING=true
 ```
 
-`OLLAMA_HOST=auto` can find a single local Ollama process listening on IPv4 loopback, including a nonstandard port. Set an explicit host if more than one daemon runs. Automatic model selection uses an installed, recognized model and can decline inference under memory pressure. Cloud-backed Ollama models are rejected. See [Ollama’s local-only settings](https://docs.ollama.com/faq#how-do-i-disable-ollamas-cloud-features).
+`OLLAMA_HOST=auto` can find a single local Ollama process listening on IPv4 loopback, including a nonstandard port. Set an explicit host if more than one daemon runs. Automatic selection reuses a loaded model first, then checks available memory before loading a recognized installed model. Cloud-backed Ollama models are rejected. See [Ollama’s local-only settings](https://docs.ollama.com/faq#how-do-i-disable-ollamas-cloud-features).
+
+`LOCAL_LETTER_RANKING=true` enables optional local evidence ranking for shortlisted jobs with a master PDF. The worker skips inference for the rest of the batch if the first ranking fails. Search, job scoring, skills-only CVs and rule-based letters work even if Ollama stops. This option never enables a hosted provider. For long interactive prompts you may need a larger context window.
 
 **Chat subscriptions** · My CV includes a copyable review prompt for ChatGPT or Claude. Check the prompt before pasting. [ChatGPT Plus](https://help.openai.com/en/articles/6950777-what-is-chatgpt-plus) and [Claude subscription access](https://code.claude.com/docs/en/legal-and-compliance) are separate from this app’s direct API integrations. Jobctl never asks for a chat session cookie.
 
@@ -276,6 +294,7 @@ The workflow uses small Python agents with explicit inputs and persisted results
 | `data/profile.json` | Your private edited profile and exact screening answers |
 | `data/cv_import.json` | Optional local suggestions for projects, credentials and skills. Review and confirm them under My CV before they are used. |
 | `data/form_answers/` | Optional answers for individual manual forms, matched to the owner email, job ID, employer, posting URL, title and location |
+| `data/masters/` | Private approved résumé PDFs. Back these up with the profile. |
 | `data/resumes/` | Generated CVs and letters |
 | `browser_profiles/` | Dedicated browser session cookies |
 | `.env` | Provider credentials and local controls |

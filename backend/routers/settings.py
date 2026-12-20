@@ -51,6 +51,7 @@ def _with_provider(db: Session) -> Dict[str, Any]:
     data = effective_settings(db)
     data["llm_provider_configured"] = config.active_provider_name()
     data["llm_provider_setting"] = config.LLM_PROVIDER
+    data["local_letter_ranking"] = config.LOCAL_LETTER_RANKING and config.active_provider_name() == "ollama"
     return data
 
 

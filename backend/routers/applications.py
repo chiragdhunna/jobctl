@@ -10,14 +10,14 @@ import json
 from typing import Any, Dict, List, Optional, Literal
 
 from pydantic import BaseModel
-from sqlalchemy import update
+from sqlalchemy import func, select, update
 
 from fastapi import APIRouter, Depends, HTTPException
 from filelock import Timeout
 from sqlalchemy.orm import Session
 
 from backend.db import crud
-from backend.db.models import Application
+from backend.db.models import Application, ResumeVersion
 from backend.db.session import get_db
 
 router = APIRouter(prefix="/applications", tags=["applications"])
@@ -49,7 +49,19 @@ def _application_to_dict(app: Application) -> Dict[str, Any]:
 
 @router.get("")
 def list_applications(db: Session = Depends(get_db)) -> List[Dict[str, Any]]:
-    return [_application_to_dict(a) for a in crud.list_applications(db)]
+    rows = [_application_to_dict(a) for a in crud.list_applications(db)]
+    pending = [row["job_id"] for row in rows if row["status"] == "pending_review"]
+    if pending:
+        latest = dict(db.execute(
+            select(ResumeVersion.job_id, func.max(ResumeVersion.id))
+            .where(ResumeVersion.job_id.in_(pending), ResumeVersion.pdf_path.is_not(None))
+            .group_by(ResumeVersion.job_id)
+        ).all())
+        for row in rows:
+            version = latest.get(row["job_id"])
+            if row["status"] == "pending_review" and version and version != row["resume_version_id"]:
+                row["latest_draft_id"] = version
+    return rows
 
 
 @router.get("/{app_id}")

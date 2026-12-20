@@ -61,6 +61,8 @@ def _label(question: str) -> str:
 
 class Profile(Record):
     verified: bool = Field(False, strict=True)
+    # Private reference to a content-addressed local PDF, never included in model prompts.
+    master_cv: str = Field("", pattern=r"^(?:[a-f0-9]{64})?$")
     name: Short = ""
     first_name: Short = ""
     last_name: Short = ""

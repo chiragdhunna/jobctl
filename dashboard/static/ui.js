@@ -79,7 +79,7 @@ function cvReview(review) {
     "No complete professional date ranges";
   return `<div class="entry">
     <strong>CV evidence check</strong>
-    <div>${esc(time)}${years ? ` · Posting mentions ${esc(years)}+ years` : ""}</div>
+    <div>${esc(time)}${review.profile_dates?" in your saved profile":""}${years ? ` · Posting mentions ${esc(years)}+ years` : ""}</div>
     ${review.summary_adjusted ? "<p>Removed an experience claim that the dates on this page could not support.</p>" : ""}
     ${line("Check these minimum qualifications",review.missing,true)}
     ${line("Saved evidence missing from this CV",review.omitted,true)}
@@ -103,15 +103,18 @@ export async function buildPacket(payload, target) {
   try {
     const packet = await api("/studio/packet", payload);
     const choices = packet.selection;
-    const selected = [["Experience", choices.positions], ["Projects", choices.projects], ["Certifications", choices.certifications]];
+    const selected = choices.master ? [] : [["Experience", choices.positions], ["Projects", choices.projects], ["Certifications", choices.certifications]];
     const missing = selected.slice(1).filter(([,items])=>items.length<2).map(([label])=>label.toLowerCase());
     target.innerHTML = `<div class="actions"><a class="btn primary" download="CV.pdf">Download CV</a>
       ${packet.letter_base64 ? '<a class="btn" download="Cover-letter.pdf">Download letter</a>' : ""}</div>
-      ${cvReview(packet.review)}
-      <div class="entry"><strong>Selected for this CV</strong>
+      <div class="entry"><strong>${choices.master?"Master PDF · Skills only":"Selected for this CV"}</strong>
+      ${choices.master ? `<p>${choices.added.length?"Added "+esc(choices.added.join(", "))+" to Skills.":"Original PDF unchanged."} Kept all ${esc(choices.links)} links and all original skills.</p>
+        ${choices.skipped.length?`<p>Could not fit or safely place ${esc(choices.skipped.join(", "))}. Review your master PDF.</p>`:""}
+        <details><summary>Skills on this page</summary>${Object.entries(choices.skills).map(([k,v])=>`<p><strong>${esc(k)}</strong> ${esc(v.join(", "))}</p>`).join("")}</details>`:""}
       ${selected.map(([label,items])=>`<div><small>${label}</small><div class="actions">${items.length?chips(items):"No match"}</div></div>`).join("")}
       ${missing.length?`<p>Fewer than two matching ${missing.join(" and ")}. Add relevant entries in My CV if available.</p>`:""}
       <small>${esc(packet.method)} · ${esc(packet.matched_skills.join(", ") || "Review the match before using these files.")}</small></div>
+      ${cvReview(packet.review)}
       <details><summary>Review CV text</summary><div class="pre">${esc(packet.text)}</div></details>
       <details><summary>Review letter</summary><div class="pre">${esc(packet.cover_letter)}</div></details>
       <details><summary>Prompt for ChatGPT or Claude</summary>

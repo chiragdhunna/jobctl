@@ -58,6 +58,7 @@ OLLAMA_MODEL = (os.getenv("OLLAMA_MODEL") or "auto").strip()
 OLLAMA_TIMEOUT = _bounded_int("OLLAMA_TIMEOUT", 180, 1, 1800)
 OLLAMA_NUM_CTX = _bounded_int("OLLAMA_NUM_CTX", 8192, 2048, 131072)
 OLLAMA_NUM_THREAD = _bounded_int("OLLAMA_NUM_THREAD", min(4, max(1, (os.cpu_count() or 2) // 2)), 1, 128)
+LOCAL_LETTER_RANKING = os.getenv("LOCAL_LETTER_RANKING", "").strip().lower() in ("1", "true", "yes", "on")
 
 # How many LLM "repair" passes to attempt when generated resume LaTeX fails to
 # compile. Each pass is one extra LLM call (slow on CPU Ollama). If repairs

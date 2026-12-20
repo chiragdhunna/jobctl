@@ -17,6 +17,7 @@ from backend import profile as candidate
 from backend.profile import Profile, load_profile, resume_facts, role_recommendations, save_profile
 from backend.resume_tailor.studio import create_packet, packet_for_job
 from backend.resume_tailor.selection import RULES
+from backend.resume_tailor import master
 
 
 def _private(response: Response):
@@ -36,7 +37,8 @@ def _profile() -> dict:
 @router.get("/profile")
 def get_profile():
     profile = _profile()
-    return {"profile": profile, "roles": role_recommendations(profile), "cv_rules": RULES,
+    return {"profile": profile, "roles": role_recommendations(profile),
+            "cv_rules": master.RULES if profile["master_cv"] else RULES,
             "suggestions": pending_additions(profile)}
 
 
@@ -76,8 +78,27 @@ def pending_additions(profile):
 
 @router.put("/profile")
 def update_profile(payload: Profile):
+    if payload.master_cv != _profile()["master_cv"]:
+        raise HTTPException(409, "The master PDF changed. Refresh My CV before editing your profile.")
     save_profile(payload)
     return {"verified": payload.verified}
+
+
+@router.post("/master")
+def upload_master(file: UploadFile = File(...)):
+    try:
+        return master.save_master(file.file.read(3_000_001), _profile())
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.get("/master")
+def download_master():
+    try:
+        raw = master.read_master(_profile()["master_cv"])
+    except ValueError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    return Response(raw, media_type="application/pdf", headers={"Cache-Control": "no-store"})
 
 
 @router.post("/import")
@@ -137,6 +158,14 @@ def _review_prompt(profile, title, company, description, rendered):
         location = row.pop("location")
         if location:
             cv = cv.replace(", " + location, "")
+    if profile["master_cv"]:
+        return (
+            master.RULES + " Review the current page against the JD. Report skill matches, "
+            "missing qualifications and confirmed additions that fit. Do not draft a replacement CV. "
+            "Give an honest estimate out of 10, even if below the 8/10 target.\n\n"
+            + json.dumps({"role": title, "company": company, "posting": description, "cv": cv,
+                          "confirmed_skills": facts["skills"]}, ensure_ascii=False, indent=2)
+        )
     return (
         RULES + " Review the actual CV first, using only evidence visible on that page. "
         "Give a candid estimated recruiter rating out of 10 and explain the basis. "

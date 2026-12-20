@@ -118,7 +118,8 @@ def audit(public, chosen, text, parts, title):
     content = "\n" + text.split("\n", 2)[-1]
     printed = " ".join(content.split())
     body = re.split(r"\n(?:SKILLS|CERTIFICATIONS|EDUCATION)\n", content, maxsplit=1)[0]
-    examples = " ".join(line for line in body.splitlines() if line.startswith("- "))
+    bullets = [line for line in body.splitlines() if line.lstrip().startswith(("- ", "• "))]
+    examples = " ".join(bullets)
     skills = re.split(r"\n(?:CERTIFICATIONS|EDUCATION)\n", content.partition("\nSKILLS\n")[2], maxsplit=1)[0]
     library = " ".join([
         *(s for group in public["skills"].values() for s in group),
@@ -150,7 +151,7 @@ def audit(public, chosen, text, parts, title):
     results["months"] = round(visible * 12)
     results["requested_years"] = minimum_experience(title, parts["required"] or parts["duties"])
     results["summary_adjusted"] = chosen["summary"] != public["summary"]
-    results["impact_bullets"] = sum(bool(IMPACT.search(line)) for line in body.splitlines() if line.startswith("- "))
+    results["impact_bullets"] = sum(bool(IMPACT.search(line)) for line in bullets)
     topics = subjects(title + " " + " ".join(parts.values()))
     results["examples"] = sorted(subjects(examples) & topics)
     results["listed_topics"] = sorted((subjects(printed) & topics) - set(results["examples"]))

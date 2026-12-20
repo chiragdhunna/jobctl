@@ -153,7 +153,8 @@ function application(row) {
     <span class="${pending?"chip":"badge"}">${pending?reason:esc(row.status.replaceAll("_"," "))}</span></div>
     <p>${when(row.submitted_at)} ${esc(row.platform_response_notes)}</p>
     <div class="actions"><button data-job="${row.job_id}">View job</button>
-      ${row.resume_version_id?`<a href="/jobs/resume-download/${row.resume_version_id}" download>Application CV</a>`:""}
+      ${row.latest_draft_id?`<a href="/jobs/resume-download/${row.latest_draft_id}" download>Latest draft CV</a>`:""}
+      ${row.resume_version_id?`<a href="/jobs/resume-download/${row.resume_version_id}" download>${pending?"Original attempt CV":"Application CV"}</a>`:""}
       ${manual?`<button data-undo="${row.job_id}">Undo manual entry</button>`:""}
       ${external(row.url,"Open portal")}</div>
     ${pending?`<p>Check your email and the employer portal first. You can record the outcome between searches without stopping auto-apply.</p>

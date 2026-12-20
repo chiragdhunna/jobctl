@@ -24,6 +24,7 @@ from backend.db import crud
 from backend.profile import load_profile, resume_facts
 from backend.resume_tailor.cv_layout import render_cv
 from backend.resume_tailor.evidence import IMPACT, audit, posting_parts
+from backend.resume_tailor.master import render_master
 from backend.resume_tailor.selection import select
 
 RESUME_DIR = config.BASE_DIR / "data" / "resumes"
@@ -177,17 +178,18 @@ def create_packet(description: str, title: str = "", company: str = "", profile:
     if not (description or "").strip():
         raise ValueError("Provide the job description to tailor the CV.")
     public = resume_facts(profile)
+    master = profile.get("master_cv")
     title, company = (" ".join((field or "").split())[:250] for field in (title, company))
 
     bonuses, method = {}, "Local selection"
     if use_ai:
         from backend.agents.tailoring_agent import select_evidence
-        bonuses, method = select_evidence(public, title, description)
+        bonuses, method = select_evidence(public, title, description, letter_only=bool(master))
 
     facts, skills, matched, score = select(
         public, title, description, profile.get("certification_tags", {}), bonuses,
     )
-    if not (skills or facts["experience"] or facts["education"] or facts["projects"] or facts["certifications"]):
+    if not (master or skills or facts["experience"] or facts["education"] or facts["projects"] or facts["certifications"]):
         raise ValueError("No relevant qualifications to show. Add confirmed details in My CV.")
     selection = {
         "positions": [row["title"] for row in facts["experience"]],
@@ -196,13 +198,24 @@ def create_packet(description: str, title: str = "", company: str = "", profile:
         "skills": skills,
     }
     letter = _letter(facts, title, company, matched, score)
+    if master:
+        # The ranked facts above are for the letter only. No model output or
+        # generated template content enters the locked PDF.
+        pdf, text, changes = render_master(master, public, title, description)
+        selection = {"master": True, **changes}
+        method = "Skills only · " + method + " for letter"
     with _PDF_LOCK:
         _fonts()
-        pdf, text = render_cv(facts, skills)
+        if not master:
+            pdf, text = render_cv(facts, skills)
         letter_pdf = _letter_pdf(facts, letter)
+    review = audit(public, public if master else facts, text, posting_parts(description), title)
+    if master:
+        review["profile_dates"] = True
     return {
         "pdf": pdf, "text": text, "selection": selection, "matched_skills": matched, "method": method,
-        "review": audit(public, facts, text, posting_parts(description), title),
+        "ranked_by_model": bool(bonuses),
+        "review": review,
         "cover_letter": letter, "cover_letter_pdf": letter_pdf,
     }
 

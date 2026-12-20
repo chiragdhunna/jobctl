@@ -174,6 +174,8 @@ def _applications(db, options, settings, stopped, report, cycle_start):
     stmt = application_candidates(options, settings, cycle_start=cycle_start)
     jobs = db.scalars(stmt.limit(options.cap)).all()
     totals["eligible"] = len(jobs)
+    rank_letter = bool(config.LOCAL_LETTER_RANKING and profile.get("master_cv")
+                       and config.active_provider_name() == "ollama")
     with ExitStack() as stack:
         context = None
         verification = []
@@ -189,7 +191,11 @@ def _applications(db, options, settings, stopped, report, cycle_start):
                 continue
             page = None
             try:
-                packet = packet_for_job(db, job, profile)
+                packet = packet_for_job(db, job, profile, use_ai=rank_letter)
+                if rank_letter:
+                    # Do not retry an unavailable model on every job in this batch.
+                    rank_letter = packet["ranked_by_model"]
+                    report("letter", {"job_id": job.id, "method": packet["method"]})
                 totals["prepared"] += 1
                 if not live:
                     report("preview", {"job_id": job.id, "resume_id": packet["resume_version_id"]})

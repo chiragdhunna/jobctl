@@ -205,6 +205,7 @@ export async function settings(refresh) {
     </form>
     <details><summary>AI provider · ${esc(s.llm_provider_configured)}</summary>
       <p>${s.llm_provider_configured==="ollama"?"Local inference only. Hosted API keys are inactive.":"Hosted inference enabled. AI requests can send data to this provider."} Search and job scoring run locally.</p>
+      ${s.local_letter_ranking?"<p>For jobs with a master PDF, Ollama ranks verified examples for the letter. CV edits use local rules.</p>":""}
       <button id="models">Check provider status</button><p id="model-info"></p>
     </details>${cycleDetails(state.last_cycle)}`);
   bind("#models",async()=>{
