@@ -36,6 +36,18 @@ class Review(Exception):
     """The operator must complete this action."""
 
 
+class Verification(Review):
+    """A visible employer challenge is waiting for the applicant after Submit."""
+
+
+def verified_receipt(page, job):
+    target = portal_url(job)
+    if not target or page.is_closed():
+        return False
+    origin = "https://" + urlsplit(target).netloc
+    return page.url.startswith(origin + "/") and page.get_by_text(RECEIPT).first.is_visible()
+
+
 def portal_url(job):
     """Trust identified ATS sites only. No fuzzy substring matching or arbitrary redirects."""
     parts = urlsplit(job.url)
@@ -283,7 +295,9 @@ def submit(page, job, packet, profile, stopped):
                 if page.url.startswith(origin + "/") and not page.is_closed():
                     if page.locator(CHALLENGE).count() or page.get_by_text(
                             re.compile("verification code|security code|verify your email", re.I)).first.is_visible():
-                        note = "Verification required on the employer site. Check your email and portal."
+                        raise Verification(
+                            "Submission unconfirmed. Complete verification in the employer tab and check your email."
+                        ) from exc
                     elif root.locator('[aria-invalid=true]:visible, input:invalid:visible, [role=alert]:visible').count():
                         note = "The form shows a validation error. Check the portal before retrying."
                 raise Review("Submission unconfirmed. " + note) from exc

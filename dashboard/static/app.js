@@ -143,16 +143,20 @@ function addJob() {
 
 function application(row) {
   const pending = row.status === "pending_review";
+  const note = row.platform_response_notes || "";
+  const reason = /verification/i.test(note) ? "Verify on portal" :
+    /unconfirmed|interrupted/i.test(note) ? "Check for receipt" :
+    /Workday session/i.test(note) ? "Sign in to Workday" : "Check form";
   const manual = row.platform_response_notes?.startsWith("Marked applied manually");
   return `<article class="panel stack">
     <div class="row"><div><h3>${esc(row.title)}</h3><p>${esc(row.company)} · ${esc(row.platform)}</p></div>
-    <span class="${pending?"chip":"badge"}">${pending?"Needs review":esc(row.status.replaceAll("_"," "))}</span></div>
+    <span class="${pending?"chip":"badge"}">${pending?reason:esc(row.status.replaceAll("_"," "))}</span></div>
     <p>${when(row.submitted_at)} ${esc(row.platform_response_notes)}</p>
     <div class="actions"><button data-job="${row.job_id}">View job</button>
       ${row.resume_version_id?`<a href="/jobs/resume-download/${row.resume_version_id}" download>Application CV</a>`:""}
       ${manual?`<button data-undo="${row.job_id}">Undo manual entry</button>`:""}
       ${external(row.url,"Open portal")}</div>
-    ${pending?`<p>Stop the search and check the employer portal before resolving this attempt.</p>
+    ${pending?`<p>Check your email and the employer portal first. You can record the outcome between searches without stopping auto-apply.</p>
       <div class="actions">${[["submitted","Was submitted"],["retry","Wasn’t sent · allow retry"],["skip","Wasn’t sent · skip"]].map(
         ([value,label])=>`<button data-record="${row.id}" data-decision="${value}">${label}</button>`).join("")}</div>`:""}
   </article>`;

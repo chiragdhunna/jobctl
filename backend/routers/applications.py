@@ -13,6 +13,7 @@ from pydantic import BaseModel
 from sqlalchemy import update
 
 from fastapi import APIRouter, Depends, HTTPException
+from filelock import Timeout
 from sqlalchemy.orm import Session
 
 from backend.db import crud
@@ -68,9 +69,18 @@ class Resolution(BaseModel):
 @router.post("/{app_id}/resolve")
 def resolve(app_id: int, payload: Resolution, db: Session = Depends(get_db)):
     """Keep the failed attempt and only allow a retry after explicit reconciliation."""
-    from scheduler.runner import worker
-    if worker.status()["running"]:
-        raise HTTPException(409, "Stop the worker before reconciling applications.")
+    from scheduler.runner import worker, cycle_lock
+    state = worker.status()
+    if state["running"] and state["stage"] != "waiting":
+        raise HTTPException(409, "Wait until this search finishes before reconciling applications.")
+    try:
+        with cycle_lock():
+            return _resolve_review(db, app_id, payload)
+    except Timeout as exc:
+        raise HTTPException(409, "The search is busy. Try again after this cycle.") from exc
+
+
+def _resolve_review(db, app_id, payload):
     attempt = db.get(Application, app_id)
     if attempt is None:
         raise HTTPException(404, "Application not found")

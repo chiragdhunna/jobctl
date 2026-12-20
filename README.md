@@ -84,6 +84,8 @@ Run the following commands in a second terminal with the same Python environment
 
 The dashboard checks status every six seconds while visible. **Details → Last search** shows source counts after a completed cycle. **Stop** prevents subsequent actions after the current operation returns. A network call may take time to finish. An already transmitted form cannot be recalled.
 
+If an employer asks for a verification code after submission, complete the check in the visible employer tab. Jobctl leaves detected challenges open for up to ten minutes as it works through the batch. It never reads verification codes. A missing receipt stays in **Applications → Needs review** and blocks automatic retries.
+
 **Why jobs missed the queue** shows overlapping reasons from the last search. Saved jobs include historical listings. The queue counts jobs still waiting, while **Applications** holds submitted and review cases. The match score gives up to 30 points for title, 15 for location, 45 for verified technologies and 10 for a matching skill in the title. Two verified technologies contribute 25 points. Broad labels like backend no longer become skills just because they helped identify a role. A high score cannot override a hard exclusion.
 
 **List filters only change what you see.** Best matches shows all dates initially. Select a posting age in **Start search** to set a separate limit for a batch. The estimate counts saved matches under those rules. A fresh search can change the count. For example, three matches older than seven days will display in Jobs while zero qualify for the default batch.
@@ -100,7 +102,7 @@ The dashboard checks status every six seconds while visible. **Details → Last 
 
 The score is a keyword-based ranking aid. It cannot verify work authorization, salary eligibility, an employer’s exact requirements or your chance of getting an interview. Open the JD to check these points. Age filtering uses source dates when provided, including creation dates or approximate relative ages from some feeds. Discovery time never substitutes for a missing posting date.
 
-**Needs review** means the system encountered an unsupported form, unknown required answer, sign-in, CAPTCHA, attestation, missing confirmation or other uncertainty. Stop the worker, check the employer site and email, then record the outcome under **Applications**. The previous record is retained. Only select retry after verifying that nothing was submitted. Duplicate checks operate on source IDs and URLs. Cross-postings under different IDs can still occur.
+**Needs review** means the system encountered an unsupported form, unknown required answer, sign-in, CAPTCHA, attestation, missing confirmation or other uncertainty. Check the employer site and email, then record the outcome under **Applications** between searches. The previous record is retained. Only select retry after verifying that nothing was submitted. Duplicate checks operate on source IDs and URLs. Cross-postings under different IDs can still occur.
 
 <details>
 <summary><b>Prepare Greenhouse forms for manual completion</b></summary>
@@ -297,7 +299,7 @@ Tests use temporary databases, local HTML fixtures, synthetic profiles and simul
 | --- | --- |
 | **Search stopped** | Click **Start search**. Only a previously authorized continuous run can automatically resume when launching jobctl.py. |
 | Many listings and no applications | Check the mode, confirmation, active sources, location, experience gaps, age and undated setting. A recommendation can be too old for live submission. |
-| Form is stuck in review | Check the original site. Add missing exact questions in My CV. Verify the outcome before choosing retry. |
+| Form is stuck in review | Check the original site. Add missing exact questions in My CV. Verify the outcome before choosing retry. Resolve attempts between searches without stopping the worker. |
 | Ollama is slow or unavailable | Run the advisor, close memory-heavy applications and check the daemon port. Leave optional AI selection off while resources are tight. |
 | Dashboard cannot connect | Check [API health](http://127.0.0.1:8000/health) and ensure only one launcher owns ports 8000 and 8501. |
 | A source is empty | Check employer slugs, public availability, search criteria and **Details → Last search**. An employer may have changed systems. |

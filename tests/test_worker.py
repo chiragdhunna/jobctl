@@ -264,7 +264,7 @@ def test_greenhouse_can_replace_file_input_during_upload(monkeypatch, tmp_path):
             browser.close()
 
 
-def test_review_required_before_retry(db):
+def test_review_required_before_retry(db, monkeypatch):
     job = posting(status="queued")
     db.add(job)
     db.commit()
@@ -276,6 +276,9 @@ def test_review_required_before_retry(db):
             url = f"/applications/{attempt.id}/resolve"
             assert client.post(url, json={"decision": "retry"}).status_code == 422
             approval = {"decision": "retry", "verified_on_portal": True}
+            monkeypatch.setattr(runner.worker, "status", lambda: dict(running=True, stage="applications"))
+            assert client.post(url, json=approval).status_code == 409
+            monkeypatch.setattr(runner.worker, "status", lambda: dict(running=True, stage="waiting"))
             assert client.post(url, json=approval).json()["status"] == "not_submitted"
             assert client.post(url, json=approval).status_code == 409
             runner.rank_jobs(db)
@@ -283,3 +286,22 @@ def test_review_required_before_retry(db):
             assert db.query(Application).count() == 2
     finally:
         app.dependency_overrides.clear()
+
+
+@pytest.mark.parametrize("outcome", ["verified", "expired", "closed", "stopped", "redirected"])
+def test_handoff_requires_a_visible_same_origin_receipt(db, outcome):
+    job = posting(status="queued")
+    db.add(job)
+    db.commit()
+    attempt = runner._claim(db, job)
+    page = Mock()
+    page.url = "https://jobs.lever.co/team/id" if outcome != "redirected" else "https://other.invalid/"
+    page.is_closed.side_effect = [outcome == "closed", False, True]
+    page.get_by_text.return_value.first.is_visible.return_value = True
+    pending = [(page, attempt, job, 0 if outcome == "expired" else float("inf"))]
+    counts = {"review": 1, "submitted": 0}
+    runner._wait_for_verification(db, pending, counts, lambda: outcome == "stopped", Mock())
+    assert (attempt.status == "submitted") == (outcome == "verified")
+    assert (job.status == "applied") == (outcome == "verified")
+    assert counts["submitted"] == int(outcome == "verified")
+    page.click.assert_not_called()

@@ -30,7 +30,7 @@ function renderStatus(s, refresh) {
   const result = batch ? `${batch.prepared} prepared · ${batch.submitted} submitted · ${batch.review} for review` :
     s.last_cycle?.matching ? `${s.last_cycle.matching.scored} jobs scored.` : "";
   const pace = s.next_run && running ? "Next search " + when(s.next_run) :
-    active ? "Latest step · " + s.stage : s.latest?.message || result || "Start a search to check for new postings.";
+    active ? s.latest?.message || "Latest step · " + s.stage : s.latest?.message || result || "Start a search to check for new postings.";
   const detail = live ? `Submissions enabled · Up to ${s.options.cap} per search.${s.options.remember?" Resumes on launch until stopped.":""}` :
     active && s.mode === "preview" ? "Preparing files only. Nothing will be sent." : "Auto-apply is off.";
   const html = `<div><strong class="${live?"live":running?"on":""}">${esc(name)}</strong>

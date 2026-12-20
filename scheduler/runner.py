@@ -11,6 +11,7 @@ import hashlib
 import json
 import logging
 import threading
+import time
 from contextlib import ExitStack
 from pathlib import Path
 from typing import Literal
@@ -138,6 +139,32 @@ def application_candidates(options, settings, *, cycle_start):
     return stmt
 
 
+def _wait_for_verification(db, pages, totals, stopped, report):
+    """Leave challenges to the applicant. Observe receipts without clicking or reading codes."""
+    while pages and not stopped():
+        for entry in pages[:]:
+            page, attempt, job, deadline = entry
+            try:
+                if page.is_closed() or time.monotonic() >= deadline:
+                    attempt.platform_response_notes = "Verification window closed. Check your email and employer portal before retrying."
+                elif ats_apply.verified_receipt(page, job):
+                    job.status = JobStatus.APPLIED
+                    attempt.status = "submitted"
+                    attempt.submitted_at = utcnow()
+                    attempt.platform_response_notes = "Employer confirmed receipt after verification."
+                    totals["submitted"] += 1
+                    totals["review"] -= 1
+                else:
+                    continue
+            except Exception:
+                attempt.platform_response_notes = "Unable to verify receipt. Check the employer portal."
+            pages.remove(entry)
+            db.commit()
+            report(job.source, {"job_id": job.id, "result": attempt.platform_response_notes})
+        if pages:
+            time.sleep(1)
+
+
 def _applications(db, options, settings, stopped, report, cycle_start):
     validate_start(options)
     if options.mode == "live" and cycle_start is None:
@@ -149,6 +176,7 @@ def _applications(db, options, settings, stopped, report, cycle_start):
     totals["eligible"] = len(jobs)
     with ExitStack() as stack:
         context = None
+        verification = []
         for job in jobs:
             if stopped():
                 break
@@ -183,6 +211,10 @@ def _applications(db, options, settings, stopped, report, cycle_start):
                 attempt.status = "submitted"
                 job.status = JobStatus.APPLIED
                 totals["submitted"] += 1
+            except ats_apply.Verification as exc:
+                note = str(exc)
+                verification.append((page, attempt, job, time.monotonic() + 600))
+                page = None
             except ats_apply.Review as exc:
                 note = str(exc)
             except Exception as exc:
@@ -205,6 +237,9 @@ def _applications(db, options, settings, stopped, report, cycle_start):
             else:
                 totals["review"] += 1
             report(job.source, {"job_id": job.id, "result": note})
+        if verification:
+            report("verification", {"message": "Complete verification in the open employer tabs within 10 minutes."})
+            _wait_for_verification(db, verification, totals, stopped, report)
     return totals
 
 
