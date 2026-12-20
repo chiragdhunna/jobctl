@@ -62,7 +62,7 @@ def _emphasis(text, terms):
     if not terms:
         return _safe(text)
     pattern = r"(?<!\w)(" + "|".join(map(re.escape, terms)) + r")(?!\w)"
-    parts = re.split(pattern, text, maxsplit=4, flags=re.I)
+    parts = re.split(pattern, text, maxsplit=3, flags=re.I)
     return "".join(f"<b>{escape(p)}</b>" if i % 2 else escape(p) for i, p in enumerate(parts))
 
 
@@ -210,6 +210,8 @@ class Page:
 def render_cv(facts, skills, *, max_highlights=8):
     """Keep selected roles, projects and credentials intact while adjusting density."""
     _fonts()
+    keywords = [s for group in skills.values() for s in group]
+    latest_limit = min(max_highlights, 6) if len(facts["experience"]) > 1 else max_highlights
     for size, leading, gap, bullets, examples in (
         (11, 1.29, 14, max_highlights, 3),
         (10.6, 1.24, 11, max_highlights, 3),
@@ -230,8 +232,9 @@ def render_cv(facts, skills, *, max_highlights=8):
             if job["location"]:
                 description += ", " + _safe(job["location"])
             page.row(description, right=_dates(job), gap=5 if n else 0)
-            for text in job["highlights"][:bullets if n == 0 else 2]:
-                page.row(_safe(text), bullet=True, gap=2)
+            limit = min(bullets, latest_limit) if n == 0 else 3
+            for text in job["highlights"][:limit]:
+                page.row(_emphasis(text, keywords), bullet=True, gap=2)
         if facts["projects"]:
             page.section("Projects")
         for n, project in enumerate(facts["projects"]):

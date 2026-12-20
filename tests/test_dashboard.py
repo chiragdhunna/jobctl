@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 
 from backend import config, profile
 from backend.db.models import Base, Job, utcnow
-from backend.db.session import get_db
+from backend.db.session import get_db, init_db
 from backend.main import app
 from backend.outreach import gmail
 from backend.resume_tailor import studio
@@ -24,6 +24,7 @@ from scheduler import runner
 
 
 def test_dashboard_origin_boundaries_and_bookmarks(monkeypatch):
+    init_db()  # TestClient without lifespan still needs the isolated settings table.
     monkeypatch.setattr(gmail, "status", lambda: {"connected": False})
     client = TestClient(app, base_url="http://127.0.0.1:8501", client=("127.0.0.1", 5000))
     assert client.get("/CV_Studio", follow_redirects=False).headers["location"] == "/#cv"
@@ -127,6 +128,9 @@ def test_jobs_filters_and_review(page):
     page.get_by_text("Job description", exact=True).click()
     expect(page.locator("dialog .pre")).to_contain_text("<script>test</script>")
     page.click("#build")
+    expect(page.locator("#packet")).to_contain_text("CV evidence check")
+    expect(page.locator("#packet")).to_contain_text("Shown in experience or projects")
+    expect(page.locator("#packet")).to_contain_text("Listed without a work or project example")
     with page.expect_download() as download:
         page.locator("#packet a").first.click()
     assert len(PdfReader(download.value.path()).pages) == 1

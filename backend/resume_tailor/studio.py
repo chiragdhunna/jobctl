@@ -23,6 +23,7 @@ from backend import config
 from backend.db import crud
 from backend.profile import load_profile, resume_facts
 from backend.resume_tailor.cv_layout import render_cv
+from backend.resume_tailor.evidence import audit, posting_parts
 from backend.resume_tailor.selection import select
 
 RESUME_DIR = config.BASE_DIR / "data" / "resumes"
@@ -159,16 +160,16 @@ def create_packet(description: str, title: str = "", company: str = "", profile:
         raise ValueError("Review and confirm your facts in My CV first.")
     if not (description or "").strip():
         raise ValueError("Provide the job description to tailor the CV.")
-    facts = resume_facts(profile)
+    public = resume_facts(profile)
     title, company = (" ".join((field or "").split())[:250] for field in (title, company))
 
     bonuses, method = {}, "Local selection"
     if use_ai:
         from backend.agents.tailoring_agent import select_evidence
-        bonuses, method = select_evidence(facts, title, description)
+        bonuses, method = select_evidence(public, title, description)
 
     facts, skills, matched, score = select(
-        facts, title, description, profile.get("certification_tags", {}), bonuses,
+        public, title, description, profile.get("certification_tags", {}), bonuses,
     )
     if not (skills or facts["experience"] or facts["education"] or facts["projects"] or facts["certifications"]):
         raise ValueError("No relevant qualifications to show. Add confirmed details in My CV.")
@@ -185,6 +186,7 @@ def create_packet(description: str, title: str = "", company: str = "", profile:
         letter_pdf = _letter_pdf(facts, letter)
     return {
         "pdf": pdf, "text": text, "selection": selection, "matched_skills": matched, "method": method,
+        "review": audit(public, facts, text, posting_parts(description), title),
         "cover_letter": letter, "cover_letter_pdf": letter_pdf,
     }
 

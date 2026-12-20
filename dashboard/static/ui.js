@@ -70,6 +70,34 @@ export function bind(element, action, event="click") {
   });
 }
 
+function cvReview(review) {
+  if (!review) return "";
+  const line = (label, items, warn=false) => items.length ?
+    `<div><strong class="${warn?"danger":""}">${label}</strong><p>${esc(items.join(", "))}</p></div>` : "";
+  const years = review.requested_years;
+  const time = review.months ? `${review.months} months of dated professional experience` :
+    "No complete professional date ranges";
+  return `<div class="entry">
+    <strong>CV evidence check</strong>
+    <div>${esc(time)}${years ? ` · Posting mentions ${esc(years)}+ years` : ""}</div>
+    ${review.summary_adjusted ? "<p>Removed an experience claim that the dates on this page could not support.</p>" : ""}
+    ${line("Check these minimum qualifications",review.missing,true)}
+    ${line("Saved evidence missing from this CV",review.omitted,true)}
+    ${line("Shown in experience or projects",review.demonstrated)}
+    ${line("Listed without a work or project example",[...review.listed,...review.skills_only])}
+    <details><summary>Review topics and other gaps</summary>
+      <div class="stack">
+        ${line("Topics in work and project examples",review.examples)}
+        ${line("Topics mentioned elsewhere on the page",review.listed_topics)}
+        ${line("Topics without a match",review.uncovered_topics)}
+        ${line("Preferred skills without evidence",review.preferred)}
+        ${line("Other terms or alternatives without evidence",review.other)}
+        <small>${esc(review.impact_bullets)} bullets with measurable results. Months count once, excluding internships and apprenticeships. Local keyword checks can miss context and alternative qualifications. Verify the posting before relying on them.</small>
+      </div>
+    </details>
+  </div>`;
+}
+
 export async function buildPacket(payload, target) {
   target.textContent = "Building your documents…";
   try {
@@ -79,6 +107,7 @@ export async function buildPacket(payload, target) {
     const missing = selected.slice(1).filter(([,items])=>items.length<2).map(([label])=>label.toLowerCase());
     target.innerHTML = `<div class="actions"><a class="btn primary" download="CV.pdf">Download CV</a>
       ${packet.letter_base64 ? '<a class="btn" download="Cover-letter.pdf">Download letter</a>' : ""}</div>
+      ${cvReview(packet.review)}
       <div class="entry"><strong>Selected for this CV</strong>
       ${selected.map(([label,items])=>`<div><small>${label}</small><div class="actions">${items.length?chips(items):"No match"}</div></div>`).join("")}
       ${missing.length?`<p>Fewer than two matching ${missing.join(" and ")}. Add relevant entries in My CV if available.</p>`:""}

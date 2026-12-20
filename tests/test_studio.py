@@ -161,6 +161,10 @@ def test_standalone_and_queue_routes(api, facts):
     assert client.put("/studio/profile", json=facts).status_code == 200
     assert client.get("/studio/profile").json()["roles"]
     result = client.post("/studio/packet", json={"description": "Python"}).json()
+    assert result["review"]["demonstrated"] == ["Python"]
+    prompt = json.loads(result["review_prompt"].split("\n\n", 1)[1])
+    assert "Built a Python service" in prompt["cv"]
+    assert "Éva Taylor" not in prompt["cv"]
     assert base64.b64decode(result["pdf_base64"]).startswith(b"%PDF")
     assert result["resume_version_id"] is None and not studio.RESUME_DIR.exists()
     for value in ["Italian answer", "90 days", "eva@example.org", "Sampletown"]:
@@ -286,3 +290,94 @@ def test_credentials_change_with_duties_not_company_marketing(facts):
     packet = studio.create_packet(infra, profile=facts)
     assert packet["selection"]["certifications"] == ["AWS Solutions Architect", "Azure Administrator"]
     assert studio.create_packet("AI and RAG", profile=facts)["selection"]["certifications"] == ["AI foundations"]
+
+
+@pytest.mark.parametrize("flatten", [True, False])
+def test_dated_history_results_and_technology_gaps_survive_rendering(facts, flatten):
+    facts.update(
+        summary="Software engineer with 2+ years of experience building services.",
+        skills={"backend": ["Spring Boot", "OAuth2", "WebSockets"], "databases": ["Redis"],
+                "cloud_devops": ["Docker", "CloudWatch", "CI/CD"], "mobile": ["React"]},
+        experience=[
+            {"company": "One", "title": "Engineer", "start": "2022-01", "end": "2023-06",
+             "highlights": ["Built Java Spring Boot services with OAuth2.",
+                            "Used React with Redis caching and Python tools."]},
+            {"company": "Two", "title": "Developer", "start": "2021-07", "end": "2021-12",
+             "highlights": ["Translated product copy.", "Built a LiveKit service for 400 concurrent users.",
+                            "Reduced call latency by 25%.", "Cut release cycle time by 30%."]},
+        ],
+        certifications=["Cloud Practitioner", "Azure Solutions Architect", "AWS Solutions Architect"],
+    )
+    jd = """Cloud architecture, security, application performance, monitoring, deployment and full stack.
+    Minimum Qualifications
+    • Bachelor's degree plus 2 years of experience or Master's degree plus 0 years.
+    • Java or Python. Spring ecosystem. Build real-time systems. Kubernetes and containers.
+    Preferred Qualifications
+    Preferred qualifications are in addition to the minimum qualifications.
+    • Grafana and Prometheus. SIP.
+    Why Example? We use Flutter across our company."""
+    packet = studio.create_packet(" ".join(jd.split()) if flatten else jd, "Cloud engineer", profile=facts)
+    report = packet["review"]
+    assert report["months"] == 24 and report["requested_years"] == 2
+    assert report["impact_bullets"] == 3
+    assert report["missing"] == ["Kubernetes"]
+    assert set(report["preferred"]) == {"Grafana", "Prometheus", "SIP"}
+    assert set(report["skills_only"]) == {"Docker", "CI/CD", "CloudWatch"}
+    assert "Real-time systems" in report["examples"]
+    assert "Containers" in report["listed_topics"]
+    assert report["omitted"] == [] and not report["summary_adjusted"]
+    assert packet["selection"]["positions"] == ["Engineer", "Developer"]
+    assert set(packet["selection"]["certifications"]) == {"Azure Solutions Architect", "AWS Solutions Architect"}
+    cv = PdfReader(io.BytesIO(packet["pdf"]))
+    assert len(cv.pages) == 1
+    printed = cv.pages[0].extract_text()
+    for term in ("2+ years", "400 concurrent", "25%", "30%", "Docker", "CloudWatch", "CI/CD",
+                 "Spring Boot", "React", "Redis", "OAuth2", "July 2021"):
+        assert term in printed
+    for term in ("Kubernetes", "Grafana", "Prometheus", "SIP", "Flutter", "Translated"):
+        assert term not in printed + packet["cover_letter"]
+
+
+def test_overlap_and_internships_cannot_inflate_duration(facts):
+    facts.update(
+        summary="Developer with 2+ years of experience building APIs. Built mobile apps.",
+        experience=[
+            {"company":"A", "title":"Backend", "start":"2023-04", "end":"2024-03"},
+            {"company":"B", "title":"Developer", "start":"2023-01", "end":"2023-09"},
+            {"company":"C", "title":"Engineering Intern", "start":"2022-01", "end":"2022-12"},
+        ],
+    )
+    packet = studio.create_packet("Requirements: 2+ years of experience.", profile=facts)
+    assert packet["review"]["months"] == 15
+    assert packet["review"]["summary_adjusted"]
+    assert "Developer building APIs. Built mobile apps." in packet["text"]
+    assert "2+ years" not in packet["text"] and "Intern" not in packet["text"]
+    assert "2+ years" in facts["summary"]
+
+
+def test_aliases_preserve_the_verified_spellings_without_fabricating_usage(facts):
+    facts["skills"] = {"other": ["Apache Kafka", "PostgreSQL", "CI/CD", "Azure DevOps"]}
+    packet = studio.create_packet("Kafka and Postgres. Continuous integration and Azure.", profile=facts)
+    assert set(packet["matched_skills"]) == {"Apache Kafka", "PostgreSQL", "CI/CD"}
+    assert set(packet["review"]["listed"]) == {"Kafka", "PostgreSQL", "CI/CD"}
+    assert packet["review"]["other"] == ["Azure"]
+    assert not packet["review"]["omitted"]
+    assert "Apache Kafka" in packet["text"]
+
+
+def test_review_distinguishes_an_omitted_fact_from_a_missing_requirement(facts):
+    facts["experience"].append({"company":"Older", "title":"Tester", "highlights":["Used Terraform."]})
+    packet = studio.create_packet("Minimum qualifications: Terraform and Kubernetes.", profile=facts)
+    assert packet["review"]["omitted"] == ["Terraform"]
+    assert packet["review"]["missing"] == ["Kubernetes"]
+    assert "Terraform" not in packet["text"]
+
+
+def test_optional_skills_and_cloud_provider_alternatives_are_not_mandatory(facts):
+    jd = ("Translate changing requirements into services with Linux. "
+          "Required qualifications: experience in one of the public clouds (AWS, Azure, GCP). "
+          "Desired Skills: Kubernetes. Bonus Round: Grafana.")
+    review = studio.create_packet(jd, profile=facts)["review"]
+    assert not review["missing"]
+    assert set(review["preferred"]) == {"Kubernetes", "Grafana"}
+    assert set(review["other"]) == {"Linux", "AWS", "Azure", "GCP"}
