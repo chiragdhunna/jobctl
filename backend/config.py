@@ -166,15 +166,31 @@ def load_base_resume_data() -> Dict[str, Any]:
     return {}
 
 
-def target_roles() -> List[str]:
+def target_roles(profile=None) -> List[str]:
+    """Use the same evidence-based titles for discovery and scoring."""
     kw = load_keywords()
-    if kw.get("use_resume_roles", True):
-        from backend.profile import role_recommendations, load_profile
+    fallback = list(kw.get("target_roles", []) or [])
+    if not kw.get("use_resume_roles", True):
+        return fallback
+    from backend.profile import role_recommendations, load_profile
 
-        roles = [r["role"] for r in role_recommendations(load_profile())][:6]
-        if roles:
-            return roles
-    return list(kw.get("target_roles", []) or [])
+    profile = load_profile() if profile is None else profile
+    ranked = role_recommendations(profile)
+    # A pair of incidental keywords (such as "QA" and "Playwright") isn't
+    # enough to opt a software engineer into a new occupation.
+    roles = [r["role"] for r in ranked if r["score"] >= 60 or len(r["evidence"]) >= 3]
+    roles = roles or [r["role"] for r in ranked[:1]]
+    # Include the parent role even if specializations occupy every top slot.
+    # Don't expand unrelated occupations into software engineering searches.
+    engineering = {"Python Backend Developer", "Java Developer", "Full Stack Developer",
+                   "Frontend Developer", "Flutter Developer", "GenAI Engineer"}
+    if engineering.intersection(roles) or any(
+            "software engineer" in v.casefold() for v in
+            [profile.get("summary", ""), profile.get("headline", ""), *roles]):
+        roles = ["Software Engineer", *roles]
+    if "GenAI Engineer" in roles:
+        roles.append("AI Engineer")
+    return list(dict.fromkeys(r for r in roles if not r.casefold().endswith((" intern", " internship")))) or fallback
 
 
 def target_locations() -> List[str]:

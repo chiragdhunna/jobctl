@@ -26,10 +26,14 @@
         <div><h1>Jobs</h1><p id="job-summary"></p></div>
         <button id="add">＋ Add job</button>
       </div>
+      <details id="breakdown" hidden>
+        <summary>Why jobs missed the queue</summary>
+        <div id="match-reasons" class="stack"></div>
+      </details>
       <div class="filters">
         <select id="scope" aria-label="Job list">
           <option value="matches">Best matches</option>
-          <option value="open">All open jobs</option>
+          <option value="open">All saved jobs</option>
           <option value="skipped">Skipped</option>
         </select>
         <select id="age" aria-label="Filter by posting date"></select>

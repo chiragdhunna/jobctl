@@ -18,6 +18,7 @@ import html
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import logging
 import re
+from functools import lru_cache
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import List, Optional, Sequence, Tuple
@@ -44,8 +45,10 @@ ROLE_SYNONYMS = {
     "fullstack": ["full stack", "full-stack", "fullstack"],
     "genai": ["genai", "generative ai", "gen ai", "gen-ai", "llm", "large language model"],
     "ml": ["ml", "machine learning"],
-    "software": ["software", "sde", "swe"],
+    "software": ["software engineer", "software developer", "software development engineer",
+                 "software engineering", "software application developer", "sde", "swe"],
     "backend": ["backend", "back-end", "back end"],
+    "frontend": ["frontend", "front-end", "front end"],
 }
 
 
@@ -112,7 +115,15 @@ def role_keywords(roles: Sequence[str]) -> List[str]:
     phrases: List[str] = []
     seen = set()
     for role in roles:
+        role = re.sub(r"\s+intern(?:ship)?$", "", role.strip(), flags=re.I)
+        if re.match(r"^(?:data |machine learning )", role, re.I):
+            phrases.append(role.casefold())
+            continue
+        if re.search(r"\bapplications? developer\b", role, re.I):
+            phrases.append("application developer")
         for tok in significant_tokens(role):
+            if tok in {"application", "applications"}:
+                continue
             for phrase in ROLE_SYNONYMS.get(tok, [tok]):
                 if phrase not in seen:
                     seen.add(phrase)
@@ -120,12 +131,18 @@ def role_keywords(roles: Sequence[str]) -> List[str]:
     return phrases
 
 
+@lru_cache(maxsize=64)
+def _role_pattern(roles):
+    phrases = role_keywords(roles)
+    return re.compile(r"(?<!\w)(?:" + "|".join(map(re.escape, phrases)) + r")(?!\w)", re.I) if phrases else None
+
+
 def title_matches_roles(title: str, roles: Sequence[str]) -> bool:
     if not roles:
         return True
-    t = (title or "").lower()
-    return any(re.search(r"(?<!\w)" + re.escape(phrase) + r"(?!\w)", t)
-               for phrase in role_keywords(roles))
+    pattern = _role_pattern(tuple(roles))
+    t = re.sub(r"\b(sde|swe)(?=\d\b)", r"\1 ", title or "", flags=re.I)
+    return bool(pattern and pattern.search(t))
 
 
 class BaseScraper(ABC):
@@ -182,6 +199,11 @@ def collect_sources(db, scrapers, toggles, stopped=lambda: False, progress=None)
             name = scraper.source
             try:
                 jobs = future.result()
+                if name in ("lever", "greenhouse", "ashby", "workday", "smartrecruiters", "recruitee"):
+                    from backend.config import target_locations
+                    from backend.scoring.matching import location_match
+                    targets = target_locations()
+                    jobs = [j for j in jobs if j.url and location_match(j.location, targets)]
                 created, seen = persist_scraped_jobs(db, jobs)
                 summary[name] = {"found": seen, "new": created}
                 if getattr(scraper, "errors", None):

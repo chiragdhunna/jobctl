@@ -13,6 +13,8 @@ matching the configured target_roles are kept.
 from __future__ import annotations
 
 import logging
+import re
+from concurrent.futures import ThreadPoolExecutor
 from typing import Dict, List, Optional, Sequence
 
 import requests
@@ -83,7 +85,7 @@ class _CompanyListScraper(BaseScraper):
                 break
             try:
                 found = self._scrape_company(slug)
-            except requests.RequestException as exc:
+            except (requests.RequestException, ValueError, TypeError, AttributeError) as exc:
                 self.errors.append(type(exc).__name__)
                 logger.warning("[%s] request error for '%s': %s", self.source, slug, exc)
                 continue
@@ -141,7 +143,8 @@ class LeverScraper(_CompanyListScraper):
             if not title_matches_roles(title, self.roles):
                 continue
             cats = j.get("categories") or {}
-            location = cats.get("location") or (cats.get("allLocations") or [None])[0]
+            places = [cats.get("location"), *(cats.get("allLocations") or [])]
+            location = "; ".join(dict.fromkeys(v for v in places if isinstance(v, str) and v))
             description = "\n".join(filter(None, [
                 j.get("descriptionPlain") or j.get("descriptionBodyPlain"),
                 *(strip_html(section.get("content")) for section in (j.get("lists") or [])),
@@ -180,7 +183,9 @@ class AshbyScraper(_CompanyListScraper):
             title = j.get("title") or ""
             if not title_matches_roles(title, self.roles):
                 continue
-            location = j.get("location")
+            places = [j.get("location"), *(v.get("location") for v in j.get("secondaryLocations") or []
+                                            if isinstance(v, dict))]
+            location = "; ".join(dict.fromkeys(v for v in places if isinstance(v, str) and v))
             if j.get("isRemote") and location and "remote" not in location.lower():
                 location = f"{location} (Remote)"
             out.append(
@@ -221,88 +226,123 @@ class WorkdayScraper(BaseScraper):
         self.roles = list(roles or [])
         self.exclude = {c.lower() for c in (exclude or [])}
         self.timeout = timeout
+        self.errors = []
+
+    def _listings(self, cxs_url, locations):
+        from backend.scoring.matching import location_match
+
+        def search(query, facets, offset):
+            response = requests.post(cxs_url, headers=HEADERS, timeout=self.timeout, json={
+                "appliedFacets": facets, "limit": 20, "offset": offset, "searchText": query,
+            })
+            response.raise_for_status()
+            return response.json() or {}
+
+        # Workday's location IDs are tenant-specific. Prefer country facets and
+        # fall back to city facets. Keep the first unfiltered page for remote roles.
+        def geography(page):
+            for outer in page.get("facets") or []:
+                if outer.get("facetParameter") != "locationMainGroup":
+                    continue
+                for category in sorted(outer.get("values") or [],
+                                       key=lambda c: c.get("facetParameter") != "locationCountry"):
+                    key = category.get("facetParameter")
+                    if key not in ("locations", "locationCountry"):
+                        continue
+                    ids = [o["id"] for o in category.get("values") or []
+                           if o.get("id") and location_match(o.get("descriptor"), locations)]
+                    if ids:
+                        return {key: ids}
+            return {}
+
+        roles = self.roles or [""]
+        for idx, query in enumerate(roles[:8]):
+            if self.stopped():
+                return
+            page = search(query, {}, 0)
+            yield from page.get("jobPostings") or []
+            if idx >= 2 or (page.get("total") or 0) <= 20:
+                continue
+            facets = geography(page) if locations else {}
+            # Concentrate pagination on broad queries. The regular requests
+            # still find jobs on boards without filters or matching cities.
+            for offset in range(0 if facets else 20, 80, 20):
+                if self.stopped():
+                    return
+                page = search(query, facets, offset)
+                rows = page.get("jobPostings") or []
+                yield from rows
+                if len(rows) < 20 or (page.get("total") and offset + 20 >= page["total"]):
+                    break
 
     def _scrape_entry(self, entry: Dict) -> List[ScrapedJob]:
-        cxs_url = entry.get("cxs_url")
-        if not cxs_url:
-            return []
+        from backend.scoring.matching import location_match
         company = entry.get("name") or "Workday"
-        if company.lower() in self.exclude:
+        cxs_url = entry.get("cxs_url")
+        if not cxs_url or company.lower() in self.exclude:
             return []
         site_url = (entry.get("site_url") or "").rstrip("/")
-        out: List[ScrapedJob] = []
-        # Query once per role's raw text via searchText, de-duping by path.
-        seen_paths = set()
-        from backend.scoring.matching import location_match
         locations = config.target_locations()
-        queries = self.roles or [""]
-        for q in queries:
+        by_path = {}
+        try:
+            for jp in self._listings(cxs_url, locations):
+                path = jp.get("externalPath") or ""
+                title = jp.get("title") or ""
+                loc = jp.get("locationsText") or ""
+                if (path.startswith("/job/") and title_matches_roles(title, self.roles)
+                        and (location_match(loc, locations) or "locations" in loc.lower())):
+                    by_path[path] = jp
+        except (ValueError, requests.RequestException) as exc:
+            self.errors.append(f"{company}: {type(exc).__name__}")
+
+        def priority(path):
+            title = by_path[path].get("title") or ""
+            senior = re.search(r"\b(?:senior|staff|sr|lead|manager|director|principal|intern|architect)\b", title, re.I)
+            return bool(senior), not location_match(by_path[path].get("locationsText"), locations)
+
+        out = []
+        fetched = 0
+        for path in sorted(by_path, key=priority):
             if self.stopped():
                 break
-            body = {"appliedFacets": {}, "limit": 20, "offset": 0, "searchText": q}
-            resp = requests.post(cxs_url, json=body, headers=HEADERS, timeout=self.timeout)
-            if resp.status_code != 200:
-                logger.warning("[workday] HTTP %s for %s", resp.status_code, cxs_url)
-                continue
-            for jp in (resp.json() or {}).get("jobPostings", []) or []:
-                title = jp.get("title") or ""
-                path = jp.get("externalPath") or ""
-                if not path.startswith("/job/") or path in seen_paths:
+            jp = by_path[path]
+            job_id = f"{company}:{path}"
+            if cached := self.known.get(job_id):
+                description, location, posted = cached.description_raw, cached.location, cached.posted_at
+            else:
+                if fetched >= 12:
                     continue
-                seen_paths.add(path)
-                if not title_matches_roles(title, self.roles):
-                    continue
-                if not location_match(jp.get("locationsText"), locations) and "locations" not in (jp.get("locationsText") or "").lower():
-                    continue
-                description = None
-                info = {}
-                posted = jp.get("postedOn")
-                if self.stopped():
-                    break
-                if cached := self.known.get(f"{company}:{path}"):
-                    out.append(ScrapedJob(source=self.source, external_id=f"{company}:{path}",
-                                          title=title, company=company, url=f"{site_url}{path}",
-                                          location=cached.location, description_raw=cached.description_raw,
-                                          posted_at=cached.posted_at))
-                    continue
-                if sum(job.external_id not in self.known for job in out) >= 8:
-                    continue
-                # CxS returns only titles in the listing. Get detail for matches.
+                fetched += 1
                 try:
-                    response = requests.get(cxs_url.rsplit("/", 1)[0] + path,
-                                            headers=HEADERS, timeout=self.timeout)
-                    if response.ok:
-                        info = response.json().get("jobPostingInfo") or {}
-                        if info.get("canApply") is False:
-                            continue
-                        description = strip_html(info.get("jobDescription"))
-                        posted = info.get("startDate") or info.get("postedOn") or posted
-                except (ValueError, requests.RequestException):
-                    logger.info("Workday detail unavailable for %s", company)
-                out.append(
-                    ScrapedJob(
-                        source=self.source,
-                        external_id=f"{company}:{path}",
-                        description_raw=description,
-                        posted_at=posted,
-                        title=title,
-                        company=company,
-                        url=f"{site_url}{path}" if site_url else path,
-                        location=info.get("location") or jp.get("locationsText"),
-                    )
-                )
+                    response = requests.get(cxs_url.rsplit("/", 1)[0] + path, headers=HEADERS, timeout=self.timeout)
+                    response.raise_for_status()
+                    info = response.json().get("jobPostingInfo") or {}
+                except (ValueError, requests.RequestException) as exc:
+                    self.errors.append(f"{company} detail: {type(exc).__name__}")
+                    continue
+                if info.get("canApply") is False:
+                    continue
+                description = strip_html(info.get("jobDescription"))
+                posted = info.get("startDate") or info.get("postedOn") or jp.get("postedOn")
+                places = [info.get("location") or jp.get("locationsText"), *(info.get("additionalLocations") or [])]
+                location = "; ".join(dict.fromkeys(p for p in places if isinstance(p, str) and p))
+            if description and location_match(location, locations):
+                out.append(ScrapedJob(
+                    source=self.source, external_id=job_id, title=jp["title"], company=company,
+                    url=site_url + path, location=location, description_raw=description, posted_at=posted,
+                ))
         return out
 
     def scrape(self) -> List[ScrapedJob]:
         out: List[ScrapedJob] = []
-        for entry in self.entries:
-            if not isinstance(entry, dict):
-                logger.warning("[workday] skipping non-dict config entry: %r", entry)
-                continue
-            try:
-                out.extend(self._scrape_entry(entry))
-            except requests.RequestException as exc:
-                logger.warning("[workday] request error: %s", exc)
+        # One sequential stream per tenant. No SQLite work on these threads.
+        with ThreadPoolExecutor(max_workers=3, thread_name_prefix="workday") as pool:
+            tasks = [(e, pool.submit(self._scrape_entry, e)) for e in self.entries if isinstance(e, dict)]
+            for entry, task in tasks:
+                try:
+                    out.extend(task.result())
+                except (ValueError, TypeError, AttributeError, requests.RequestException) as exc:
+                    self.errors.append(f"{entry.get('name')}: {type(exc).__name__}")
         return out
 
 
@@ -331,19 +371,33 @@ class SmartRecruitersScraper(_CompanyListScraper):
         return s or None
 
     def _scrape_company(self, slug: str) -> List[ScrapedJob]:
-        data = self._get_json(self.LIST_URL.format(company=slug) + "?limit=100")
-        if not data:
-            return []
+        from backend.scoring.matching import location_match
+        locations = config.target_locations()
+        countries = [code for name,code in (("india","in"),("united kingdom","gb"))
+                     if name in {v.casefold() for v in locations}]
+        pages = []
+        for code in countries or [""]:
+            if self.stopped():
+                break
+            query = "?limit=100" + (f"&country={code}" if code else "")
+            if result := self._get_json(self.LIST_URL.format(company=slug) + query):
+                pages.extend(result.get("content") or [])
         company_display = _slug_to_name(slug)
         out: List[ScrapedJob] = []
-        for p in data.get("content", []) or []:
+        seen = set()
+        for p in pages:
             title = p.get("name") or ""
-            if not title_matches_roles(title, self.roles):
+            if not title_matches_roles(title, self.roles) or p.get("id") in seen:
                 continue
+            seen.add(p.get("id"))
             company = (p.get("company") or {}).get("name") or company_display
             if self._excluded(company):
                 continue
             location = self._location_str(p.get("location"))
+            if not location_match(location, locations):
+                continue
+            if len(out) >= 12:
+                break
             url = ""
             description = None
             ref = p.get("ref")
@@ -354,7 +408,10 @@ class SmartRecruitersScraper(_CompanyListScraper):
                 if detail:
                     url = detail.get("applyUrl") or detail.get("postingUrl") or ""
                     sections = (detail.get("jobAd") or {}).get("sections") or {}
-                    description = (sections.get("jobDescription") or {}).get("text")
+                    description = "\n".join((sections.get(key) or {}).get("text") or ""
+                                            for key in ("jobDescription", "qualifications", "additionalInformation"))
+            if not url:
+                continue
             out.append(ScrapedJob(
                 source=self.source,
                 external_id=str(p.get("id")) if p.get("id") else None,

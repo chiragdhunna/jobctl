@@ -41,8 +41,7 @@ class ArbeitnowScraper(WebScraper):
                 remote = bool(j.get("remote"))
                 loc_display = (f"{location} (Remote)" if remote and location
                                else (location or ("Remote" if remote else None)))
-                # Visa-sponsored roles bypass the location filter — that's the goal.
-                if not visa and not location_ok(loc_display, self.locations):
+                if not location_ok(loc_display, self.locations):
                     continue
                 desc = strip_html(j.get("description")) or ""
                 if visa:

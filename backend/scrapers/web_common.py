@@ -20,13 +20,6 @@ logger = logging.getLogger("jobctl.scrapers.web")
 TIMEOUT = 25
 HEADERS = {"User-Agent": "Mozilla/5.0 (jobctl; personal job search)"}
 
-# Location text that always passes when "Remote" is among the targets.
-_REMOTE_WORDS = ("remote", "worldwide", "anywhere", "flexible", "global")
-_LOCATION_ALIASES = {
-    "united kingdom": ("united kingdom", "uk", "england", "london", "scotland", "wales"),
-    "india": ("india",),
-    "remote": _REMOTE_WORDS,
-}
 
 # Tags that mark a posting as technically relevant to the target stack.
 TECH_TAGS = {
@@ -50,18 +43,9 @@ def looks_relevant(title: str, tags, roles: Sequence[str]) -> bool:
 
 
 def location_ok(loc_text: Optional[str], targets: Sequence[str]) -> bool:
-    """Soft location filter — err on the side of keeping (the scorer decides)."""
-    if not targets:
-        return True
-    loc = (loc_text or "").lower().strip()
-    if not loc:
-        return True  # unknown location -> keep, let the scorer judge
-    for target in targets:
-        t = target.lower().strip()
-        for alias in _LOCATION_ALIASES.get(t, (t,)):
-            if alias in loc:
-                return True
-    return False
+    """Use the same city and country rules as the matcher, even on remote feeds."""
+    from backend.scoring.matching import location_match
+    return not loc_text or location_match(loc_text, targets)
 
 
 def get_json(url: str, params: Optional[Dict[str, Any]] = None, headers: Optional[Dict] = None):

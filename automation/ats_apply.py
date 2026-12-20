@@ -14,7 +14,8 @@ from backend.profile import known_answer
 
 PORTALS = ("greenhouse", "lever", "workday", "ashby")
 HOSTS = {
-    "greenhouse": {"job-boards.greenhouse.io", "boards.greenhouse.io", "job-boards.eu.greenhouse.io"},
+    "greenhouse": {"job-boards.greenhouse.io", "boards.greenhouse.io", "job-boards.eu.greenhouse.io",
+                   "boards.eu.greenhouse.io"},
     "lever": {"jobs.lever.co", "jobs.eu.lever.co"},
     "ashby": {"jobs.ashbyhq.com"},
 }
@@ -54,8 +55,12 @@ def portal_url(job):
             if re.fullmatch(r"[\w-]+", slug) and slug.casefold() == job.company.casefold().removesuffix(" job board"):
                 return f"https://job-boards.greenhouse.io/embed/job_app?for={slug}&token={job.external_id}"
         return None
+    if job.source == "greenhouse" and host in ("boards.greenhouse.io", "boards.eu.greenhouse.io"):
+        parts = parts._replace(netloc="job-" + host)
     if job.source == "lever" and not parts.path.rstrip("/").endswith("/apply"):
         parts = parts._replace(path=parts.path.rstrip("/") + "/apply")
+    if job.source == "ashby" and not parts.path.rstrip("/").endswith("/application"):
+        parts = parts._replace(path=parts.path.rstrip("/") + "/application")
     return urlunsplit(parts._replace(fragment=""))
 
 
@@ -137,7 +142,7 @@ def _fill(root, packet, profile, check, state, *, review=None):
                 field.get_attribute("aria-hidden") == "true"):
             continue
         info = _field_info(field)
-        kind, label = info["type"], info["label"].strip(" *✱✳")
+        kind, label = info["type"], info["label"].strip(" \r\n\t*✱✳✶✲")
         if info["disabled"] or kind in ("button", "reset", "submit", "image"):
             continue
         if kind == "file":
@@ -165,6 +170,8 @@ def _fill(root, packet, profile, check, state, *, review=None):
         if kind == "email" and not label:
             label = "Email"
         answer = known_answer(label, profile)
+        if label.lower() in ("what is your linkedin url?", "linkedin profile link"):
+            answer = known_answer("LinkedIn URL", profile)
         if label == "Location (City)" and info["id"] == "candidate-location":
             answer = profile.get("city")
         if label.lower().strip(" *:") in ("cover letter", "additional information"):
@@ -199,7 +206,9 @@ def submit(page, job, packet, profile, stopped):
     def check():
         _guard(page, origin, stopped)
 
-    page.goto(target, wait_until="domcontentloaded", timeout=25000)
+    response = page.goto(target, wait_until="domcontentloaded", timeout=25000)
+    if not response or not response.ok:
+        raise Review("Application page unavailable")
     check()
     if (urlsplit(page.url).path.rstrip("/") != urlsplit(target).path.rstrip("/") or
             ("/embed/job_app?" in target and urlsplit(page.url).query != urlsplit(target).query)):
@@ -218,8 +227,6 @@ def submit(page, job, packet, profile, stopped):
             raise Review("Confirm the Workday session and profile email manually")
         page.locator('[data-automation-id="adventureButton"], [data-automation-id="applyButton"]').first.click()
         page.get_by_text("Apply Manually", exact=True).first.click()
-    elif job.source == "ashby":
-        page.get_by_text("Application", exact=True).first.click()
     elif job.source == "greenhouse" and not page.locator('input[type="email"]').count():
         apply = page.get_by_role("button", name=re.compile("^apply( for this job)?$", re.I))
         if apply.count():
@@ -228,9 +235,19 @@ def submit(page, job, packet, profile, stopped):
     for _ in range(9):
         check()
         root = page.locator('form:has(input[type="file"]), form:has(input[type="email"])').first
+        if job.source == "ashby":
+            # Ashby's hosted application can use a React container with no
+            # form element. Scope it to the single verified candidate form.
+            page.locator('input[type="email"]').first.wait_for(state="visible", timeout=10000)
+            if not root.count():
+                root = page.locator("body")
+                if any(root.locator("#_systemfield_" + key).count() != 1 for key in ("name", "email", "resume")):
+                    raise Review("Check the Ashby application fields")
+                if root.locator('[role=radiogroup], [role=checkbox], input[type=checkbox], input[type=radio]').count():
+                    raise Review("Review the application choices on Ashby")
         if job.source == "workday":
             root = page.locator("main, [role=main]").first
-        root.wait_for(state="visible", timeout=6000)
+        root.wait_for(state="visible", timeout=10000)
         _fill(root, packet, profile, check, state)
         check()
         button = root.get_by_role("button", name=SUBMIT)
@@ -247,8 +264,11 @@ def submit(page, job, packet, profile, stopped):
             )"""):
                 raise Review("The form sends to another site or changes submission method")
             check()
-            button.click(timeout=4000)
-            page.get_by_text(RECEIPT).first.wait_for(state="visible", timeout=10000)
+            try:
+                button.click(timeout=6000)
+                page.get_by_text(RECEIPT).first.wait_for(state="visible", timeout=15000)
+            except Exception as exc:
+                raise Review("Submission unconfirmed. Check the employer portal and email before retrying.") from exc
             if not page.url.startswith(origin + "/"):
                 raise Review("Check confirmation on the redirected page")
             return "Confirmed on the employer application page"

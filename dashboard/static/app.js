@@ -42,11 +42,11 @@ async function jobs() {
   if (offset && !rows.length) { offset = 0; return jobs(); }
   const filtered = age || search;
   const message = filtered ? "Try a wider date range or a different search." :
-    scope === "matches" ? "Browse all open jobs to see which skills matched and why other roles fell below your threshold." :
+    scope === "matches" ? "See Applications for previous attempts, or check the scores and missing requirements on saved jobs." :
     scope === "skipped" ? "Jobs you skip can be restored here." : "Start a search or add a job from a posting.";
   $("#results").innerHTML = rows.length ? rows.slice(0,size).map(card).join("") :
-    `<div class="empty"><h2>${scope==="matches"?"No matches yet":"No jobs here"}</h2><p>${message}</p>
-    ${filtered || scope==="matches"?`<button id="reset">${filtered?"Clear filters":"Browse all open jobs"}</button>`:""}</div>`;
+    `<div class="empty"><h2>${scope==="matches"?"No matches waiting":"No jobs here"}</h2><p>${message}</p>
+    ${filtered || scope==="matches"?`<button id="reset">${filtered?"Clear filters":"Browse saved jobs"}</button>`:""}</div>`;
   if ($("#reset")) bind("#reset", () => {
     if (!filtered) $("#scope").value="open";
     $("#age").value="0";

@@ -68,16 +68,29 @@ ats_companies:
     - "coinbase"
     - "deliveroo"
     - "zscaler"
+    - "truveta"
+    - "superapp"
+    - "nice"
   lever:
     # NOTE: "leverdemo" is Lever's DEMO board — don't add it back; applications
     # there go nowhere. Add real Lever-hosted companies you want to target.
     - "coupa"
     - "jumpcloud"
     - "dnb"
+    - "neuron7"
+    - "zimperium"
+    - "valgenesis"
+    - "meesho"
+    - "zeta"
   ashby:
     - "ramp"
     - "notion"
     - "openai"
+    - "aiprise"
+    - "avoca"
+    - "commure"
+    - "sarvam"
+    - "smallest"
   # SmartRecruiters company IDs (the {company} in api.smartrecruiters.com/.../{company}/postings)
   smartrecruiters:
     - "Devoteam"

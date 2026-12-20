@@ -217,7 +217,8 @@ def run_pipeline_cycle(db=None, *, options=None, stopped=lambda: False, progress
                 db, {**platforms, **sources}, stopped=stopped, progress=report))
             if platforms.get("web_boards", True):
                 stage("web boards", lambda: run_web_scrape(db, sources, stopped=stopped, progress=report))
-            stage("matching", lambda: rank_jobs(db, refresh=True, stopped=stopped))
+            stage("matching", lambda: rank_jobs(db, refresh=True, stopped=stopped,
+                                                 seen_since=run.started_at if options.mode == "live" else None))
             if options.mode != "discover":
                 stage("applications", lambda: _applications(db, options, settings, stopped, report, run.started_at))
             cfg = config.outreach_settings()

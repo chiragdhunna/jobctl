@@ -3,13 +3,14 @@ from __future__ import annotations
 
 import datetime as dt
 import re
+from collections import Counter
 
 from sqlalchemy import select
 
 from backend import config
 from backend.db.models import Job, JobStatus, utcnow
 from backend.db import crud
-from backend.profile import load_profile, role_recommendations
+from backend.profile import load_profile
 from backend.scrapers.base import title_matches_roles
 
 
@@ -25,7 +26,9 @@ def location_match(location, targets):
     aliases = {
         "united kingdom": ("uk", "england", "london", "scotland", "wales", "united kingdom"),
         "india": ("india", "pune", "mumbai", "bengaluru", "bangalore", "gurugram", "noida",
-                  "delhi", "hyderabad", "chennai", "gurgaon", "ahmedabad", "kolkata"),
+                  "delhi", "hyderabad", "chennai", "gurgaon", "ahmedabad", "kolkata", "kochi",
+                  "indore", "jaipur", "nagpur", "coimbatore", "chandigarh", "thiruvananthapuram",
+                  "bhopal", "mysuru", "mysore", "mohali", "trivandrum", "ind"),
     }
     for target in targets:
         key = target.strip().casefold()
@@ -34,6 +37,10 @@ def location_match(location, targets):
                 r"\b(worldwide|anywhere in the world|globally)\b", text
             ):
                 return True
+        elif key == "india" and (text == "in" or re.search(r",\s*in(?:\s*\(remote\))?$", text)):
+            return True
+        elif key == "united kingdom" and (text == "gb" or text.endswith(", gb")):
+            return True
         elif any(mentions(alias, text) for alias in aliases.get(key, (key,))):
             return True
     return False
@@ -59,18 +66,100 @@ def experience_years(profile):
     return len(months) / 12
 
 
+_YEARS = re.compile(
+    r"(?<![\d.])(\d{1,2})(?:\s*(?:[-–—]|to)\s*\d{1,2})?(?:\s*(?:\+|plus))?\s*(?:years?|yrs?)\b",
+    re.I,
+)
+_PREFERENCE = re.compile(r"\b(?:nice[ -]to[ -]have|preferred|bonus|optional|a plus|not required)\b", re.I)
+
+
+def minimum_experience(title, description):
+    """Read lower bounds for requirements, excluding preferences and company age."""
+    minimum, preferred = 0, False
+    for index, line in enumerate([title, *description.splitlines()]):
+        if not line.strip():
+            continue
+        heading = line.strip(" :*-").lower()
+        if heading in ("preferred qualifications", "nice to have", "nice-to-haves", "bonus points", "desirable skills"):
+            preferred = True
+        elif heading.startswith(("minimum", "required", "basic qualifications", "requirements", "must-have")):
+            preferred = False
+        for period in _YEARS.finditer(line):
+            prefix = line[max(0, period.start()-65):period.start()].rsplit(". ", 1)[-1]
+            suffix = line[period.end():period.end()+90].split(". ", 1)[0]
+            context = prefix + period[0] + suffix
+            if index and (preferred or _PREFERENCE.search(context)) and not re.search(
+                    r"\b(?:minimum|must[ -]have|at least|mandatory|is required)\b", context, re.I):
+                continue
+            if index and re.search(r"\b(?:for (?:over |more than )?|past |last )$|(?:founded|company|we.ve been).{0,30}$", prefix, re.I):
+                continue
+            if index and re.match(r"\s*(?:ago|old|of (?:history|innovation|growth)|in business)\b", suffix, re.I):
+                continue
+            if (not index or re.search(r"\+|plus", period[0], re.I)
+                    or re.search(r"min(?:imum)?\.?|experience|at least|degree with", prefix, re.I)
+                    or re.search(r"\bexperience\b|^[’']?\s+(?:of |in |with |building |developing |shipping )", suffix, re.I)):
+                minimum = max(minimum, int(period[1]))
+    return minimum
+
+
+def missing_requirement(title, description, skills):
+    """Check explicit stack requirements. Ignore optional skills and alternative technologies."""
+    for skill, aliases in {
+        "Golang": ("go", "golang"), "TypeScript": ("typescript",),
+        "Angular": ("angular", "angularjs"), "Snowflake": ("snowflake",),
+        "Rust": ("rust",), "Scala": ("scala",), "Kotlin": ("kotlin",),
+        "Swift": ("swift",), "PHP": ("php",), "Salesforce": ("salesforce",),
+        "SAP": ("sap",), "Spark": ("spark", "pyspark", "apache spark"),
+        "SSIS": ("ssis",), "SSRS": ("ssrs",), "Jenkins": ("jenkins",),
+        "PyTorch": ("pytorch",),
+        "C++": ("c++",), "Python": ("python",), "Java": ("java",),
+    }.items():
+        if any(s in skills for s in aliases):
+            continue
+        pattern = r"(?<!\w)(?:" + "|".join(map(re.escape, aliases)) + r")(?!\w)"
+        if not re.search(pattern, title + "\n" + description, re.I):
+            continue
+        for line in [title, *re.split(r"\n|(?<=\.)\s+(?=[A-Z])", description)]:
+            if not re.search(pattern, line, re.I):
+                continue
+            if _PREFERENCE.search(line) or re.search(r"\b(?:one of|such as|either|or|e\.g|any of)\b|/", line, re.I):
+                continue
+            if (line == title and len(title) < 95 and "," not in title
+                    or re.search(r"(?:strong|proficien\w*|expertise|hands.on|must have|mandatory|minimum|"
+                                 r"development experience with|extensive).{0,140}?" + pattern,
+                                 line, re.I)
+                    or re.search(pattern + r"\s+(?:is )?(?:required|mandatory|developer)\b", line, re.I)):
+                return skill
+    return None
+
+
+def gap_group(reason):
+    for prefix, label in (
+        ("Location", "Location"), ("Outside", "Role"), ("Seniority", "Seniority"),
+        ("Posting mentions", "Years of experience"), ("Fewer", "Skills"),
+        ("UK visa", "Sponsorship"), ("Confirm graduation", "Student eligibility"),
+        ("Listing", "Stale posting"), ("Missing job", "Missing description"),
+        ("Required skill", "Required technology"), ("Remote", "Remote eligibility"),
+    ):
+        if reason.startswith(prefix):
+            return label
+    return "Other requirements"
+
+
 class Matcher:
     def __init__(self, profile=None):
         self.profile = load_profile() if profile is None else profile
         settings = config.load_keywords()
-        roles = role_recommendations(self.profile) if settings.get("use_resume_roles", True) else []
-        self.roles = [r["role"] for r in roles][:6] or settings.get("target_roles", [])
+        self.roles = config.target_roles(self.profile)
+        self.resume_roles = settings.get("use_resume_roles", True)
         self.locations = settings.get("locations", [])
         self.excluded = {s.casefold() for s in settings.get("exclude_companies", [])}
         skills = [s for group in self.profile.get("skills", {}).values() for s in group]
         skills += [s for p in self.profile.get("projects", []) for s in p["tech"]]
-        skills += [s for role in roles for s in role["evidence"]]
         self.skills = {s.casefold(): s for s in reversed(skills) if len(s.strip()) > 1}
+        if "rest apis" in self.skills:
+            for alias in ("rest", "restful", "restful apis"):
+                self.skills[alias] = self.skills["rest apis"]
         self.pattern = re.compile(
             r"(?<!\w)(?:" + "|".join(map(re.escape, sorted(self.skills, key=len, reverse=True))) + r")(?!\w)",
             re.I,
@@ -82,6 +171,9 @@ class Matcher:
         text = f"{job.title}\n{description}"
         matched = list(dict.fromkeys(self.skills[m[0].casefold()] for m in self.pattern.finditer(text))) if self.pattern else []
         title = bool(self.roles and title_matches_roles(job.title, self.roles))
+        if self.resume_roles and re.search(r"\b(?:sales|recruiter|marketing|account executive|product management|"
+                                           r"solutions consultant|data scientist|business development|evangelist)\b", job.title, re.I):
+            title = any(mentions(role, job.title) for role in self.roles if not re.search(r"\b(?:software|ai|cloud) engineer\b", role, re.I))
         location = location_match(job.location, self.locations)
         issues = []
         if not title:
@@ -102,32 +194,25 @@ class Matcher:
         senior = re.search(r"\b(staff|principal|lead|director|manager|mgr|architect|head of|senior|sr)\b", job.title, re.I)
         if senior and self.years < 4:
             issues.append("Seniority exceeds documented experience")
-        # Include ranges, apostrophes and phrases like "6+ years of software
-        # development experience". Avoid treating a company's age as a requirement.
-        years = re.compile(
-            r"(?<![\d.])(\d{1,2})(?:\s*(?:[-–—]|to)\s*\d{1,2})?(?:\s*(?:\+|plus))?\s*(?:years?|yrs?)\b",
-            re.I,
-        )
-        for period in years.finditer(text):
-            prefix = text[max(0, period.start() - 40):period.start()]
-            suffix = text[period.end():period.end() + 80]
-            requirement = (
-                period.start() < len(job.title)
-                or re.search(r"\+|plus", period.group())
-                or re.search(r"min(?:imum)?\.?|experience|at least|degree with", prefix, re.I)
-                or re.search(r"\bexperience\b|^[’']?\s+(?:of |in |with |building |developing |shipping )", suffix, re.I)
-            )
-            if requirement and int(period[1]) > self.years:
-                issues.append(f"Posting mentions {period[1]} years of experience")
-                break
-        if "sponsor" in self.profile.get("work_authorization", "").lower() and location_match(job.location, ["United Kingdom"]):
+        years = minimum_experience(job.title, description)
+        if years > self.years:
+            issues.append(f"Posting mentions {years} years of experience")
+        if ("sponsor" in self.profile.get("work_authorization", "").lower()
+                and location_match(job.location, ["United Kingdom"])
+                and not (location_match(job.location, ["India"]) and location_match(self.profile.get("country"), ["India"]))):
             if not re.search(r"(?:offer|provide|available|eligible for|support)\w* (?:\w+ ){0,3}sponsorship|sponsorship (?:is )?available", description, re.I) or re.search(
                 r"\b(?:no|not|cannot|without|unable)\b.{0,60}sponsor", description, re.I
             ):
                 issues.append("UK visa sponsorship needs confirmation")
-        if re.search(r"\b(new grad|university grad|intern(ship)?|graduate trainee)\b", job.title, re.I):
+        if re.search(r"\b(new grad(?:uate)?|university grad|intern(ship)?|graduate trainee|apprentice)\b", job.title, re.I):
             issues.append("Confirm graduation window and student eligibility")
-        score = (30 if title else 0) + (15 if location else 0) + min(45, len(matched) * 10)
+        if not issues and (missing := missing_requirement(job.title, description, self.skills)):
+            issues.append(f"Required skill missing from profile: {missing}")
+        if not issues and self.resume_roles and re.search(
+                r"extensive years of .{0,50}data science|years writing .{0,25}for machine learning", description, re.I
+        ) and not any(role in self.roles for role in ("Machine Learning Engineer", "Data Scientist")):
+            issues.append("Confirm specialized machine learning experience")
+        score = (30 if title else 0) + (15 if location else 0) + min(45, len(matched) * 10 + (5 if len(matched) >= 2 else 0))
         if any(mentions(s, job.title) for s in matched):
             score += 10
         if issues:
@@ -138,7 +223,7 @@ class Matcher:
                 "eligible": not issues}
 
 
-def rank_jobs(db, limit=None, *, refresh=False, stopped=lambda: False):
+def rank_jobs(db, limit=None, *, refresh=False, stopped=lambda: False, seen_since=None):
     """Use keyset pagination, committing one short transaction per page."""
     threshold = crud.get_setting(db, "score_threshold", config.keywords_defaults()["score_threshold"])
     matcher = Matcher()
@@ -146,6 +231,7 @@ def rank_jobs(db, limit=None, *, refresh=False, stopped=lambda: False):
     if refresh:
         statuses.extend([JobStatus.SCORED, JobStatus.QUEUED])
     summary = {"scored": 0, "queued": 0, "failed": 0, "method": "local"}
+    excluded = Counter()
     last = 0
     while not stopped():
         count = 128 if limit is None else min(128, limit - summary["scored"])
@@ -157,13 +243,21 @@ def rank_jobs(db, limit=None, *, refresh=False, stopped=lambda: False):
             break
         for job in jobs:
             result = matcher.evaluate(job)
+            if (seen_since and job.source in ("greenhouse", "lever", "ashby", "workday")
+                    and (not job.last_seen_at or job.last_seen_at < seen_since) and result["eligible"]):
+                result["gaps"].append("Listing was not confirmed in this search")
+                result["eligible"] = False
+                result["reasoning"] = "The employer feed did not return this listing in the last search."
             queue = result["eligible"] and result["score"] >= threshold
             crud.set_job_score(db, job, score=result["score"], details=result,
                                status=JobStatus.QUEUED if queue else JobStatus.SCORED)
             summary["scored"] += 1
             summary["queued"] += int(queue)
+            if not queue:
+                excluded.update({gap_group(gap) for gap in result["gaps"]} or {"Below score threshold"})
             last = job.id
         db.commit()
+    summary["exclusions"] = dict(excluded.most_common())
     return summary
 
 

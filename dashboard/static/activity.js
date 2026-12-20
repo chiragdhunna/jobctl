@@ -53,7 +53,23 @@ function renderStatus(s, refresh) {
     } else bind("#run", () => runDialog(refresh));
   }
   const total = (s.counts.queued || 0) + (s.counts.scored || 0);
-  $("#job-summary").textContent = `${s.counts.queued || 0} best matches from ${total} open jobs · ${s.recent_matches} posted in the last 7 days`;
+  $("#job-summary").textContent = `${s.counts.queued || 0} matches waiting · ${total} saved jobs · ${s.recent_matches} posted in the last 7 days`;
+  const cycle = s.last_cycle;
+  const reasons = cycle?.matching?.exclusions;
+  const breakdown = $("#breakdown");
+  if (breakdown && reasons && breakdown.dataset.run !== String(cycle.run_id)) {
+    breakdown.dataset.run = cycle.run_id;
+    const {scored, queued} = cycle.matching;
+    const review = cycle.applications?.review || 0;
+    const submitted = cycle.applications?.submitted || 0;
+    breakdown.hidden = !scored;
+    breakdown.open = !queued;
+    $("#match-reasons").innerHTML = `<p>Last search found ${queued} matches among ${scored} scored jobs.
+      ${submitted} submitted · ${review} need review. See <a href="#applications">Applications</a> for details.</p>
+      <div class="actions">${Object.entries(reasons).map(([key,n])=>
+        `<span class="chip">${esc(key)} · ${Number(n)}</span>`).join("")}</div>
+      <small>A job may miss several requirements. Saved jobs can include older listings. Live applications require a fresh source check.</small>`;
+  }
   const nav = $('nav a[href="#applications"]');
   nav.textContent = "Applications" + (s.counts.needs_review ? ` (${s.counts.needs_review})` : "");
 }
