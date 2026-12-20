@@ -74,9 +74,15 @@ export async function buildPacket(payload, target) {
   target.textContent = "Building your documents…";
   try {
     const packet = await api("/studio/packet", payload);
+    const choices = packet.selection;
+    const selected = [["Experience", choices.positions], ["Projects", choices.projects], ["Certifications", choices.certifications]];
+    const missing = selected.slice(1).filter(([,items])=>items.length<2).map(([label])=>label.toLowerCase());
     target.innerHTML = `<div class="actions"><a class="btn primary" download="CV.pdf">Download CV</a>
       ${packet.letter_base64 ? '<a class="btn" download="Cover-letter.pdf">Download letter</a>' : ""}</div>
-      <small>${esc(packet.method)} · ${esc(packet.matched_skills.join(", ") || "Review the match before using these files.")}</small>
+      <div class="entry"><strong>Selected for this CV</strong>
+      ${selected.map(([label,items])=>`<div><small>${label}</small><div class="actions">${items.length?chips(items):"No match"}</div></div>`).join("")}
+      ${missing.length?`<p>Fewer than two matching ${missing.join(" and ")}. Add relevant entries in My CV if available.</p>`:""}
+      <small>${esc(packet.method)} · ${esc(packet.matched_skills.join(", ") || "Review the match before using these files.")}</small></div>
       <details><summary>Review CV text</summary><div class="pre">${esc(packet.text)}</div></details>
       <details><summary>Review letter</summary><div class="pre">${esc(packet.cover_letter)}</div></details>
       <details><summary>Prompt for ChatGPT or Claude</summary>

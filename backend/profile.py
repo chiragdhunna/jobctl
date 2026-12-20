@@ -41,8 +41,10 @@ class Education(Record):
 
 class Project(Record):
     name: Fact
+    subtitle: Short = ""
     tech: list[Fact] = Field(default_factory=list, max_length=50)
     description: str = Field("", max_length=2000)
+    highlights: list[Fact] = Field(default_factory=list, max_length=30)
     link: Short = ""
 
 
@@ -76,6 +78,8 @@ class Profile(Record):
     education: list[Education] = Field(default_factory=list, max_length=20)
     projects: list[Project] = Field(default_factory=list, max_length=100)
     certifications: list[Fact] = Field(default_factory=list, max_length=100)
+    # Optional hints for selection only. Do not publish them as credentials or skills.
+    certification_tags: dict[Fact, list[Fact]] = Field(default_factory=dict, max_length=100)
     work_authorization: Short = ""
     preferences: Preferences = Field(default_factory=Preferences)
     answers: dict[Fact, Fact] = Field(default_factory=dict, max_length=250)
@@ -89,6 +93,8 @@ class Profile(Record):
                 raise ValueError("Add skills, experience, education or a project first.")
         if sum(map(len, self.skills.values())) > 500:
             raise ValueError("Keep at most 500 skills.")
+        if set(self.certification_tags) - set(self.certifications):
+            raise ValueError("Associate each keyword list with a saved certification.")
         labels = [_label(q) for q in self.answers]
         if not all(labels) or len(labels) != len(set(labels)):
             raise ValueError("Use distinct, complete questions.")
@@ -211,7 +217,9 @@ def role_recommendations(profile: dict | None = None) -> list[dict]:
     experience = facts.get("experience", [])
     work = " ".join(
         [s for e in experience for s in (e.get("title", ""), *e.get("highlights", []))]
-        + [s for p in facts.get("projects", []) for s in (p.get("name", ""), p.get("description", ""), *p.get("tech", []))]
+        + [s for p in facts.get("projects", []) for s in (
+            p.get("name", ""), p.get("subtitle", ""), p.get("description", ""),
+            *p.get("tech", []), *p.get("highlights", []))]
     ).casefold()
     other = " ".join([
         facts.get("summary", ""), facts.get("headline", ""), *facts.get("certifications", []),

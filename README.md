@@ -170,9 +170,13 @@ Use **login** for an existing account. Use **create** only when you want a new a
 
 A job description supplies relevance signals. The saved profile supplies the facts.
 
+- Open **My CV → Projects and certifications → Manage entries**. Keep all your verified projects and credentials here. Add one credential per entry with its issuing organization and optional keywords. Keywords help with ranking only. They never become new skills or text on the CV.
+- For each project, add its name, optional short subtitle, technologies, a description, a link and separate bullets about your own contribution and results. The renderer can choose different bullets for different jobs. Without bullets it uses the saved description.
+- The one-page template uses a centered name, linked contact row, serif text, section rules and right-aligned dates. It shows the current or latest position, up to two relevant projects, supported technical skills, up to two relevant certifications and the latest education. It leaves out unrelated items even when there is space.
+- Review the selected entries before downloading. The same rules apply to pasted descriptions, saved jobs and future automated applications. A previously submitted PDF remains attached to its original application.
 - Import a selectable-text PDF up to 10 pages or UTF-8 text up to 3 MB. Review extracted contact details and recognized skills, then complete any missing history, qualifications or projects.
 - Add experience bullets, employment dates, education, technologies, links and certifications. Record exact screening questions and approved answers separately. Leave unknown values blank.
-- Paste a JD or choose a saved job. The renderer ranks full entries, measures them and verifies the output is a single A4 page. It fails explicitly when content cannot fit. No TeX installation is required.
+- Paste a JD or choose a saved job. The renderer measures the selected material and verifies the output is a single US Letter page. It asks you to shorten overlong content if it cannot fit. No TeX installation is required.
 - The cover letter uses selected evidence. Review its text or download the PDF when it fits. Open a saved job for the latest files and earlier versions. Standalone documents from a pasted description are available to download during that session.
 - Optionally enable AI selection. Only valid IDs of your supplied achievements can influence the order. Invalid model responses fall back to local ranking. Private screening answers stay outside this prompt.
 
@@ -263,6 +267,7 @@ The workflow uses small Python agents with explicit inputs and persisted results
 | --- | --- |
 | `data/jobs.db` | Jobs, matches, attempts, settings, drafts, agent activity and review history |
 | `data/profile.json` | Your private edited profile and exact screening answers |
+| `data/cv_import.json` | Optional local suggestions for projects, credentials and skills. Review and confirm them under My CV before they are used. |
 | `data/form_answers/` | Optional answers for individual manual forms, matched to the owner email, job ID, employer, posting URL, title and location |
 | `data/resumes/` | Generated CVs and letters |
 | `browser_profiles/` | Dedicated browser session cookies |

@@ -121,10 +121,12 @@ def test_relevance_and_no_unsupported_facts(facts):
     assert set(packet["matched_skills"]) == {"Python", "FastAPI"}
     text = packet["text"]
     assert text.index("Built a Python") < text.index("Created a Java")
-    assert text.index("Second") < text.index("First")
-    assert text.index("Python foundations") < text.index("Cloud basics")
+    # Never pad either section with unrelated items just to reach the cap.
+    assert "Second" in text and "First" not in text
+    assert "Python foundations" in text and "Cloud basics" not in text
     page = PdfReader(io.BytesIO(packet["pdf"])).pages[0]
-    assert "Éva Taylor" in page.extract_text() and "A & B" in page.extract_text()
+    assert "ÉVA TAYLOR" in page.extract_text() and "A & B" in page.extract_text()
+    assert [page.mediabox.width, page.mediabox.height] == [612, 792]
     letter = PdfReader(io.BytesIO(packet["cover_letter_pdf"]))
     assert len(letter.pages) == 1
     assert "Éva Taylor" in letter.pages[0].extract_text()
@@ -145,7 +147,7 @@ def test_large_profiles_remain_one_page_and_concurrent_packets_do_not_mix(facts)
         packet = studio.create_packet("Python", profile={**facts, "name": f"Applicant {n}"})
         pdf = PdfReader(io.BytesIO(packet["pdf"]))
         assert len(pdf.pages) == 1
-        assert f"Applicant {n}" in pdf.pages[0].extract_text()
+        assert f"APPLICANT {n}" in pdf.pages[0].extract_text()
 
     with ThreadPoolExecutor(3) as pool:
         list(pool.map(check, range(5)))
@@ -189,7 +191,7 @@ def test_file_import_produces_only_unverified_suggestions(api, facts):
     assert not result["suggestions"]["verified"]
     pdf = studio.create_packet("Python", profile=facts)["pdf"]
     result = client.post("/studio/import", files={"file": ("cv.pdf", pdf)}).json()
-    assert "Éva Taylor" in result["text"]
+    assert "ÉVA TAYLOR" in result["text"]
     assert not profile.PROFILE_PATH.exists()
     assert client.post("/studio/import", files={"file": ("cv.txt", b"\x00")}).status_code == 422
 
@@ -207,3 +209,80 @@ def test_ai_can_only_select_existing_items(monkeypatch, facts):
     assert facts["email"] not in captured[0]
     monkeypatch.setattr(tailoring_agent, "generate", lambda *a, **kw: '{"ids":[-1]}')
     assert studio.create_packet("Python", profile=facts, use_ai=True)["method"].startswith("Local")
+
+
+def test_cv_selection_caps_current_role_and_clickable_links(facts):
+    facts.update({
+        "links": {"github": "https://github.com/owner", "linkedin": "javascript:alert(1)"},
+        "certifications": ["Cloud networking", "Database credential", "AWS Administrator", "Python foundations"],
+        "certification_tags": {"Database credential": ["PostgreSQL", "AWS"]},
+        "projects": [
+            {"name":"Tool", "subtitle":"Build automation", "tech":["Python"], "highlights":["Automated checks."]},
+            {"name":"tool", "tech":["Python"]},
+            {"name":"API", "tech":["Python", "PostgreSQL"], "link":"https://github.com/owner/api"},
+            {"name":"Other", "tech":["AWS"]},
+        ],
+        "experience": [
+            {"title":"Earlier", "company":"Past", "end":"2024-06", "highlights":["Worked with Python and SQL"]},
+            {"title":"Current", "company":"Now", "start":"2025-01", "end":"Present", "highlights":["Built APIs."]},
+        ],
+    })
+    packet = studio.create_packet("Python and PostgreSQL, AWS", "Python", profile=facts)
+    selected = packet["selection"]
+    assert selected["positions"] == ["Current"]
+    assert selected["projects"] == ["API", "Tool"]
+    assert len(selected["certifications"]) == 2 and "Database credential" in selected["certifications"]
+    assert "Automated checks." in packet["text"]
+    assert "Earlier" not in packet["text"] and "Worked with" not in packet["cover_letter"]
+    page = PdfReader(io.BytesIO(packet["pdf"])).pages[0]
+    urls = [r.get_object()["/A"]["/URI"] for r in page["/Annots"]]
+    assert set(urls) == {"mailto:eva@example.org", "https://github.com/owner", "https://github.com/owner/api"}
+    assert "January 2025 - Present" in page.extract_text()
+    assert not profile.resume_facts(facts).get("certification_tags")
+
+
+def test_latest_completed_role_when_no_job_is_ongoing(facts):
+    facts["experience"] = [
+        {"company":"Older", "title":"Python", "end":"2023-01"},
+        {"company":"Latest", "title":"Backend", "end":"2025-12"},
+    ]
+    assert studio.create_packet("Python", profile=facts)["selection"]["positions"] == ["Backend"]
+
+
+def test_no_unrelated_skills_or_fabricated_qualifications(facts):
+    packet = studio.create_packet("Hiring a pediatric dentist", profile=facts)
+    assert not any(packet["selection"][k] for k in ("skills", "certifications", "projects"))
+    assert "SKILLS" not in packet["text"]
+    assert "dentist" not in packet["text"]
+
+
+def test_unmatched_skills_alone_cannot_trigger_a_header_only_cv(facts):
+    facts.update(experience=[], projects=[], certifications=[])
+    with pytest.raises(ValueError, match="No relevant qualifications"):
+        studio.create_packet("Pediatric dentist", profile=facts)
+
+
+def test_pending_private_additions_require_review_and_do_not_change_packets(api, facts):
+    client, _ = api
+    client.put("/studio/profile", json=facts).raise_for_status()
+    path = profile.PROFILE_PATH.with_name("cv_import.json")
+    pending = {"email": facts["email"], "skills":{"Languages":["Python", "Scala"]},
+               "certifications":["Scala certificate"],
+               "projects":[{"name":"First", "highlights":["Built a Scala robot."]}]}
+    path.write_text(json.dumps(pending))
+    data = client.get("/studio/profile").json()
+    assert data["suggestions"]["skills"] == {"Languages":["Scala"]}
+    assert data["suggestions"]["projects"][0]["tech"] == ["C++"]
+    assert "Scala" not in json.dumps(data["profile"])
+    packet = client.post("/studio/packet", json={"description":"Hiring for Scala"}).json()
+    assert "Scala" not in packet["text"]
+    path.write_text(json.dumps({**pending, "email":"someoneelse@example.com"}))
+    assert client.get("/studio/profile").json()["suggestions"] is None
+
+
+def test_credentials_change_with_duties_not_company_marketing(facts):
+    facts["certifications"] = ["AI foundations", "AWS Solutions Architect", "Azure Administrator"]
+    infra = "Cloud infrastructure on AWS and Azure. " * 12 + "\nJoin us in creating the future of AI."
+    packet = studio.create_packet(infra, profile=facts)
+    assert packet["selection"]["certifications"] == ["AWS Solutions Architect", "Azure Administrator"]
+    assert studio.create_packet("AI and RAG", profile=facts)["selection"]["certifications"] == ["AI foundations"]

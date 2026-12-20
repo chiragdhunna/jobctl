@@ -22,6 +22,8 @@ from reportlab.platypus import Paragraph
 from backend import config
 from backend.db import crud
 from backend.profile import load_profile, resume_facts
+from backend.resume_tailor.cv_layout import render_cv
+from backend.resume_tailor.selection import select
 
 RESUME_DIR = config.BASE_DIR / "data" / "resumes"
 WIDTH, HEIGHT = A4
@@ -45,27 +47,8 @@ def _fonts():
         return
 
 
-def _tokens(text: str) -> set[str]:
-    tokens = set(re.findall(r"[\w]+(?:[./][\w]+)*(?:\+\+|#)?", text.casefold()))
-    # Allow both 'CI/CD' and 'Python/Java', while keeping Node.js and C++ intact.
-    tokens.update(part for token in list(tokens) if "/" in token for part in token.split("/"))
-    return tokens - {
-        "a", "an", "and", "as", "at", "be", "by", "for", "from", "in", "is", "it",
-        "of", "on", "or", "our", "the", "to", "using", "with", "you", "your", "will",
-        "work", "experience", "developer", "engineer", "software", "years", "skills",
-    }
-
-
 def _join(*parts: str, sep: str = "  |  ") -> str:
     return sep.join(p for p in parts if p)
-
-
-def _rank_projects(facts, score):
-    return sorted(
-        facts["projects"], key=lambda p: -(
-            score(p["name"], p["description"], *p["tech"]) + score(*p["tech"])
-        ),
-    )
 
 
 @dataclass
@@ -116,71 +99,6 @@ def _render(lines: list[Line], title="Curriculum Vitae") -> bytes:
     return buf.getvalue()
 
 
-def _layout(facts, score, skills):
-    header = [_line(facts["name"], bold=True, size=22, color="#122236", gap=0)]
-    if facts["headline"]:
-        header.append(_line(facts["headline"], bold=True, size=12, color="#03665D"))
-    header.append(_line(_join(facts["email"], facts["phone"], facts["location"]), size=10))
-    if links := _join(*facts["links"].values()):
-        header.append(_line(links, size=9.4, color="#365269"))
-
-    # Measure whole entries and their section headings before choosing any.
-    # Higher-priority groups reserve space for a mix of evidence on long CVs.
-    sections = ("Skills", "Experience", "Selected projects", "Education", "Certifications")
-    headings = {s: _line(s.upper(), bold=True, color="#03665D", size=10, gap=13, rule=True) for s in sections}
-    choices = []
-    if skills:
-        choices.append((98, "Skills", [_line(", ".join(skills[:16]))]))
-    if facts["summary"]:
-        choices.append((85, "", [_line(facts["summary"], gap=8)]))
-    positions = sorted(facts["experience"], key=lambda e: -score(e["title"], *e["highlights"]))[:4]
-    for i, job in enumerate(positions):
-        details = _join(job["location"], _join(job["start"], job["end"], sep=" - "))
-        entry = [_line(_join(job["title"], job["company"]), size=11, bold=True, gap=5)]
-        if details:
-            entry.append(_line(details, size=9.5, color="#425977", gap=1))
-        for text in sorted(job["highlights"], key=lambda h: -score(h))[:3 if i == 0 else 2]:
-            entry.append(_line("-  " + text, indent=10))
-        choices.append(([100, 88, 63, 42][i], "Experience", entry, job["start"]))
-    for i, project in enumerate(_rank_projects(facts, score)[:3]):
-        tech = sorted(project["tech"], key=lambda s: -score(s))
-        entry = [_line(_join(project["name"], ", ".join(tech[:6])), bold=True, gap=4)]
-        if project["description"]:
-            entry.append(_line(project["description"]))
-        if project["link"]:
-            entry.append(_line(project["link"], size=9.2, color="#365269", gap=1))
-        choices.append(([96, 78, 48][i], "Selected projects", entry))
-    schools = sorted(facts["education"], key=lambda e: -score(e["degree"], e["details"]))
-    for i, school in enumerate(schools[:3]):
-        details = _join(school["location"], _join(school["start"], school["end"], sep=" - "), school["details"])
-        entry = [_line(_join(school["degree"], school["institution"]), bold=True, gap=4)]
-        if details:
-            entry.append(_line(details, size=9.5, color="#425977", gap=1))
-        choices.append((94 if i == 0 else 54, "Education", entry))
-    for i, cert in enumerate(sorted(facts["certifications"], key=lambda c: -score(c))[:4]):
-        choices.append(([91, 75, 60, 35][i], "Certifications", [_line(cert)]))
-
-    remaining = HEIGHT - MARGIN * 2 - sum(x.height for x in header)
-    selected = {"": [], **{s: [] for s in sections}}
-    for _, section, entry, *order in sorted(choices, key=lambda item: -item[0]):
-        size = sum(x.height for x in entry)
-        if section and not selected[section]:
-            size += headings[section].height
-        if size <= remaining:
-            selected[section].append((order, entry))
-            remaining -= size
-    if not any(selected[s] for s in sections):
-        raise ValueError("Shorten the longest profile entries to fit one page.")
-    # Relevance determines inclusion, reverse chronology determines reading order.
-    selected["Experience"].sort(key=lambda row: row[0], reverse=True)
-    lines = list(header)
-    for section, entries in selected.items():
-        if entries and section:
-            lines.append(headings[section])
-        lines.extend(line for _, entry in entries for line in entry)
-    return _render(lines), "\n".join(line.text for line in lines)
-
-
 def _letter(facts, title, company, matched, score):
     role = f"the {title} position" if title else "the advertised position"
     opening = f"I'm applying for {role}" + (f" at {company}." if company else ".")
@@ -198,7 +116,7 @@ def _letter(facts, title, company, matched, score):
             paragraphs.append(f"At {employer}, {highlight}")
         else:
             paragraphs.append(f"One example of my work at {employer}\n{highlight}")
-    projects = [p for p in _rank_projects(facts, score) if p["description"]]
+    projects = [p for p in facts["projects"] if p["description"]]
     if projects:
         project = projects[0]
         description = project["description"]
@@ -243,35 +161,30 @@ def create_packet(description: str, title: str = "", company: str = "", profile:
         raise ValueError("Provide the job description to tailor the CV.")
     facts = resume_facts(profile)
     title, company = (" ".join((field or "").split())[:250] for field in (title, company))
-    words, role = _tokens(description[:100_000]), _tokens(title)
 
     bonuses, method = {}, "Local selection"
     if use_ai:
         from backend.agents.tailoring_agent import select_evidence
         bonuses, method = select_evidence(facts, title, description)
 
-    def score(*parts):
-        tokens = _tokens(" ".join(parts))
-        return len(tokens & words) + 2 * len(tokens & role) + max((bonuses.get(p, 0) for p in parts), default=0)
-
-    skills = list(dict.fromkeys(
-        [s for group in facts["skills"].values() for s in group]
-        + [s for p in facts["projects"] for s in p["tech"]]
-    ))
-    skills.sort(key=lambda skill: -score(skill))
-    matched = [s for s in skills if _tokens(s) and _tokens(s) <= words | role]
-    relevant = [s for s in skills if score(s)]
-    supporting = [s for p in _rank_projects(facts, score)[:2] if score(*p["tech"]) for s in p["tech"]]
-    ranked = list(dict.fromkeys(matched + relevant + supporting))
-    if len(ranked) < 5:
-        ranked.extend(s for s in skills[:8] if s not in ranked)
+    facts, skills, matched, score = select(
+        facts, title, description, profile.get("certification_tags", {}), bonuses,
+    )
+    if not (skills or facts["experience"] or facts["education"] or facts["projects"] or facts["certifications"]):
+        raise ValueError("No relevant qualifications to show. Add confirmed details in My CV.")
+    selection = {
+        "positions": [row["title"] for row in facts["experience"]],
+        "projects": [p["name"] for p in facts["projects"]],
+        "certifications": facts["certifications"],
+        "skills": skills,
+    }
     letter = _letter(facts, title, company, matched, score)
     with _PDF_LOCK:
         _fonts()
-        pdf, text = _layout(facts, score, ranked)
+        pdf, text = render_cv(facts, skills)
         letter_pdf = _letter_pdf(facts, letter)
     return {
-        "pdf": pdf, "text": text, "matched_skills": matched, "method": method,
+        "pdf": pdf, "text": text, "selection": selection, "matched_skills": matched, "method": method,
         "cover_letter": letter, "cover_letter_pdf": letter_pdf,
     }
 

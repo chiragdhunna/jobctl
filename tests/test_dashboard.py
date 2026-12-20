@@ -193,6 +193,59 @@ def test_live_mode_requires_consent_and_resets_on_changes(page):
     expect(page.locator("#estimate")).to_contain_text("1 saved job qualifies")
 
 
+def test_edit_project_bullets_and_certification_keywords(page):
+    original = profile.load_profile()
+    page.click('nav a[href="#cv"]')
+    page.click("#library")
+    page.locator("summary").filter(has_text="Projects (").click()
+    page.click('[data-add="projects"]')
+    page.locator("#list-projects [data-key=name]").first.fill("Backend API")
+    page.locator("#list-projects [data-key=tech]").first.fill("Python\nFastAPI")
+    page.locator("#list-projects [data-key=highlights]").first.fill("Built APIs.\nAdded tests.")
+    page.locator("summary").filter(has_text="Certifications (").click()
+    page.click('[data-add="certifications"]')
+    page.locator("#list-certifications [data-key=name]").first.fill("Platform certificate")
+    page.locator("#list-certifications [data-key=tags]").first.fill("Python, SQL")
+    page.check("#verified")
+    page.click("#profile > button.primary")
+    expect(page.locator("dialog")).to_be_hidden()
+    updated = profile.load_profile()
+    assert updated["projects"][0]["highlights"] == ["Built APIs.", "Added tests."]
+    assert updated["certification_tags"] == {"Platform certificate": ["Python", "SQL"]}
+    assert updated["certifications"] == ["Platform certificate", "Dev"]
+    assert updated["answers"] == original["answers"] and updated["experience"] == original["experience"]
+    page.fill("#jd", "Python FastAPI")
+    page.click("#custom button")
+    expect(page.locator("#output")).to_contain_text("Platform certificate")
+
+
+def test_review_additions_only_merges_after_confirmation(page):
+    original = profile.load_profile()
+    draft = {
+        "email": original["email"], "skills": {"Languages": ["Scala"]},
+        "certifications": ["Scala foundations"],
+        "projects": [{"name": "App", "highlights": ["Integrated Scala."]}],
+    }
+    profile.PROFILE_PATH.with_name("cv_import.json").write_text(json.dumps(draft))
+    page.click('nav a[href="#cv"]')
+    page.click("#review-import")
+    expect(page.locator("#verified")).not_to_be_checked()
+    page.click("#close")
+    assert profile.load_profile() == original
+    page.click("#review-import")
+    page.check("#verified")
+    page.click("#profile > button.primary")
+    expect(page.locator("dialog")).to_be_hidden()
+    expect(page.locator("#review-import")).to_have_count(0)
+    updated = profile.load_profile()
+    assert updated["verified"] and updated["answers"] == original["answers"]
+    assert updated["projects"] == [dict(original["projects"][0], highlights=["Integrated Scala."])]
+    assert updated["skills"]["Languages"] == original["skills"]["Languages"] + ["Scala"]
+    page.fill("#jd", "Scala engineer")
+    page.click("#custom button")
+    expect(page.locator("#output")).to_contain_text("Scala foundations")
+
+
 def test_reading_settings_reuses_yaml_without_stale_values(tmp_path, monkeypatch):
     path = tmp_path / "keywords.yaml"
     path.write_text("target_roles: [Engineer]")

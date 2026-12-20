@@ -17,6 +17,7 @@ data/
 *.sqlite3
 
 # Generated resumes / build artifacts
+tmp/pdfs/
 resume_tailor/output/
 output/
 *.pdf
